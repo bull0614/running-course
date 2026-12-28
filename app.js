@@ -1,4 +1,5 @@
 import { dist } from './router.js';
+import { Run, clock, pace, gpx, weekStart } from './run.js';
 const $ = id => document.getElementById(id);
 const ERRORS = {
   network: '지도 데이터를 받지 못했어요. 인터넷 연결을 확인하고 잠시 뒤 다시 눌러 주세요.',
@@ -17,6 +18,9 @@ const icon = (cls, size, html = '') => L.divIcon({ className: cls, iconSize: [si
 const layer = L.layerGroup().addTo(map);
 
 let start = null, me = null, meDot = null, pinned = false, pin = null;
+function load(k, or) { try { return JSON.parse(localStorage.getItem(k)) ?? or; } catch { return or; } }
+let saved = load('courses', []), runs = load('runs', []);
+let run = null, follow = true;
 let routes = [], chosen = 0, seed = 0, job = 0, busy = false;
 
 function setStart(p, text) {
@@ -40,6 +44,7 @@ function locate() {
   watch = navigator.geolocation.watchPosition(({ coords: c }) => {
     me = [c.latitude, c.longitude];
     if (meDot) meDot.setLatLng(me); else meDot = L.marker(me, { icon: icon('me', 18), interactive: false, zIndexOffset: 1000 }).addTo(map);
+    if (run) { onMove(c); return; }
     // 코스를 고르기 전이라면 더 정확한 위치가 잡힐 때 출발점도 고친다
     if (!pinned && !routes.length && !busy && (!start || dist(start, me) > 20)) {
       setStart(me, `현재 위치에서 출발해요 (오차 약 ${Math.round(c.accuracy)}m).`);
@@ -54,9 +59,14 @@ function locate() {
 $('locate').onclick = () => {
   if (!me) { $('where').textContent = '내 위치를 찾고 있어요.'; return locate(); }
   map.setView(me, Math.max(map.getZoom(), 15));
+  if (run) { follow = true; return; }
   if (pinned) { pinned = false; setStart(me, '현재 위치에서 출발해요.'); }
 };
-map.on('click', e => { pinned = true; setStart([e.latlng.lat, e.latlng.wrap().lng], '지도에서 고른 위치에서 출발해요.'); });
+map.on('dragstart', () => { follow = false; });
+map.on('click', e => {
+  if (run || $('find').hidden) return;
+  pinned = true; setStart([e.latlng.lat, e.latlng.wrap().lng], '지도에서 고른 위치에서 출발해요.');
+});
 
 const worker = new Worker('worker.js', { type: 'module' });
 function find() {
@@ -73,13 +83,17 @@ worker.onmessage = ({ data: m }) => {
   }
   busy = false; $('go').disabled = false;
   if (m.error) { $('status').textContent = ERRORS[m.error]; return; }
-  $('status').hidden = true; $('results').hidden = false;
-  routes = m.routes; chosen = 0; render();
+  show(m.routes);
 };
 worker.onerror = () => { busy = false; $('go').disabled = !start; $('status').hidden = false; $('status').textContent = ERRORS.internal; };
 $('form').onsubmit = e => { e.preventDefault(); seed = 0; $('km').blur(); find(); };
 $('again').onclick = () => { seed++; find(); };
 
+function show(list) {
+  $('status').hidden = true; $('results').hidden = false; $('note').textContent = '';
+  routes = list; chosen = 0; render();
+  $('results').scrollIntoView({ block: 'start' });
+}
 const pct = x => Math.round(x * 100) + '%';
 function time(m) {
   const min = Math.round(m / 1000 * $('pace').value / 60);
@@ -89,15 +103,18 @@ function render() {
   $('cards').innerHTML = routes.map((r, i) => `<button type="button" data-i="${i}" aria-pressed="${i === chosen}">
     <b>${(r.length / 1000).toFixed(1)}km</b>${time(r.length)}, ${r.shape === 'loop' ? '한 바퀴 코스' : '왕복 코스'}
     <small>보행로 ${pct(r.path)}, 큰길 ${pct(r.busy)}, 횡단보도 ${r.crossings}곳${r.shape === 'loop' && r.repeat >= 0.05 ? `, 겹치는 길 ${pct(r.repeat)}` : ''}</small></button>`).join('');
+  $('keep').textContent = saved.some(r => same(r, routes[chosen])) ? '저장했어요' : '코스 저장';
   layer.clearLayers();
   routes.forEach((r, i) => { if (i !== chosen) L.polyline(r.coords, { color: '#6a6260', weight: 4, opacity: .45, interactive: false }).addTo(layer); });
-  const { coords } = routes[chosen];
+  draw(routes[chosen].coords, routes[chosen].length);
+}
+function draw(coords, length) {
   L.polyline(coords, { color: '#fff', weight: 9, interactive: false }).addTo(layer);
   const line = L.polyline(coords, { color: '#c43e25', weight: 5, interactive: false }).addTo(layer);
   // 1km마다 숫자를 찍어 방향과 진행 정도를 알려 준다
   for (let i = 1, run = 0, km = 1; i < coords.length; i++) {
     const a = coords[i - 1], b = coords[i], d = dist(a, b);
-    for (; run + d >= km * 1000 && km * 1000 < routes[chosen].length - 200; km++) {
+    for (; run + d >= km * 1000 && km * 1000 < length - 200; km++) {
       const t = (km * 1000 - run) / d;
       L.marker([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], { icon: icon('mark', 22, km), interactive: false }).addTo(layer);
     }
@@ -106,13 +123,13 @@ function render() {
   map.invalidateSize();
   map.fitBounds(line.getBounds(), { padding: [30, 30] });
 }
-$('cards').onclick = e => { const b = e.target.closest('button'); if (b) { chosen = +b.dataset.i; render(); $('cards').children[chosen].focus({ preventScroll: true }); } };
+$('cards').onclick = e => { const b = e.target.closest('button'); if (b) { chosen = +b.dataset.i; $('note').textContent = ''; render(); $('cards').children[chosen].focus({ preventScroll: true }); } };
 
 $('chips').innerHTML = [3, 5, 7, 10, 15].map(k => `<button type="button" value="${k}">${k}km</button>`).join('');
 const sync = () => [...$('chips').children].forEach(b => b.setAttribute('aria-pressed', b.value === String(+$('km').value)));
 $('chips').onclick = e => { if (e.target.value) { $('km').value = e.target.value; changed(); } };
 $('km').oninput = changed;
-function save(k, v) { try { localStorage.setItem(k, v); } catch {} }
+function save(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } }
 function read(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function changed() { sync(); clearRoutes(); if ($('km').checkValidity()) save('km', $('km').value); }
 for (let s = 240; s <= 540; s += 15) $('pace').add(new Option(`${Math.floor(s / 60)}분 ${String(s % 60).padStart(2, '0')}초/km`, s));
@@ -121,3 +138,190 @@ if ($('pace').selectedIndex < 0) $('pace').value = 360;
 $('pace').onchange = () => { save('pace', $('pace').value); if (routes.length) render(); };
 if (read('km')) $('km').value = read('km');
 sync(); locate();
+
+// ---- 파일로 내보내기 ----
+const day = t => new Date(t).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
+async function exportGpx(name, tracks) {
+  const file = new File([gpx(name, tracks)], name + '.gpx', { type: 'application/gpx+xml' });
+  // 휴대폰은 공유 창으로 시계 앱이나 Strava에 바로 넘기고, 안 되면 내려받는다
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try { return await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+// ---- 저장한 코스와 달린 기록 (이 휴대폰 안에만 저장) ----
+const FULL = '저장 공간이 부족해요. 오래된 기록을 지우고 다시 시도해 주세요.';
+const same = (a, b) => a.length === b.length && a.coords.length === b.coords.length;
+const slim = c => c.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)]);
+$('keep').onclick = () => {
+  const r = routes[chosen];
+  if (saved.some(s => same(s, r))) return;
+  const next = [{ ...r, coords: slim(r.coords), id: Date.now() }, ...saved];
+  if (!save('courses', JSON.stringify(next))) { $('note').textContent = FULL; return; }
+  saved = next; navigator.storage?.persist?.();
+  render(); $('note').textContent = "'저장한 코스'에서 다시 볼 수 있어요.";
+};
+$('flip').onclick = () => { const r = routes[chosen]; routes[chosen] = { ...r, coords: [...r.coords].reverse() }; render(); $('note').textContent = '도는 방향을 바꿨어요. 숫자 순서대로 달리세요.'; };
+$('gpx').onclick = () => { const r = routes[chosen]; exportGpx(`running-course-${(r.length / 1000).toFixed(1)}km`, [r.coords]); };
+
+function tab(name) {
+  for (const b of $('tabs').children) b.setAttribute('aria-pressed', b.dataset.tab === name);
+  for (const id of ['find', 'saved', 'log']) $(id).hidden = id !== name;
+  layer.clearLayers();
+  if (pin) pin.setOpacity(name === 'find' ? 1 : 0);
+  document.querySelector('main').scrollTop = 0;
+  if (name === 'find' && routes.length) render();
+  if (name === 'saved') renderSaved();
+  if (name === 'log') renderLog();
+}
+$('tabs').onclick = e => { if (e.target.dataset.tab) tab(e.target.dataset.tab); };
+// 실수로 지우지 않게 두 번 눌러야 지운다
+function sure(b) {
+  if (b.dataset.sure) return true;
+  b.dataset.sure = 1; b.textContent = '한 번 더 누르면 삭제';
+  return false;
+}
+function renderSaved() {
+  $('saved').innerHTML = saved.map(r => {
+    const away = me ? dist(me, r.coords[0]) : null;
+    return `<article><button type="button" class="card" data-open="${r.id}"><b>${(r.length / 1000).toFixed(1)}km</b>${r.shape === 'loop' ? '한 바퀴 코스' : '왕복 코스'}
+    <small>${day(r.id)} 저장${away === null ? '' : `, 출발점까지 ${away < 1000 ? Math.round(away) + 'm' : (away / 1000).toFixed(1) + 'km'}`}</small></button><button type="button" class="del" data-del="${r.id}">삭제</button></article>`;
+  }).join('') || '<p class="empty">아직 저장한 코스가 없어요. 코스를 추천받은 뒤 <strong>코스 저장</strong>을 누르면 여기에 모여요.</p>';
+}
+$('saved').onclick = e => {
+  const { open, del } = e.target.closest('button')?.dataset || {};
+  if (open) {
+    const r = saved.find(r => r.id === +open);
+    clearRoutes(); tab('find'); show([r]);
+  } else if (del && sure(e.target)) {
+    saved = saved.filter(r => r.id !== +del); save('courses', JSON.stringify(saved)); renderSaved();
+  }
+};
+
+let opened = null;
+function renderLog() {
+  const from = weekStart(Date.now()), week = runs.filter(r => r.began >= from), km = week.reduce((s, r) => s + r.dist, 0) / 1000;
+  $('log').innerHTML = !runs.length ? '<p class="empty">아직 달린 기록이 없어요. 코스를 고르고 <strong>이 코스로 달리기</strong>를 눌러 보세요.</p>'
+    : `<p class="week">이번 주 <b>${km.toFixed(1)}km</b> ${week.length}번 달렸어요</p>` + runs.map(r => {
+      const on = r.began === opened;
+      return `<article><button type="button" class="card" data-open="${r.began}" aria-pressed="${on}"><b>${(r.dist / 1000).toFixed(2)}km</b>${clock(r.time)}
+      <small>${day(r.began)}, 1km당 ${pace(r.time, r.dist)}</small></button>${on ? `
+      ${r.splits.length ? `<ol>${r.splits.map((t, i) => { const d = t - (r.splits[i - 1] || 0), max = Math.max(...r.splits.map((t, i) => t - (r.splits[i - 1] || 0)));
+        return `<li><span>${i + 1}km</span><i style="width:${Math.round(d / max * 100)}%"></i><span>${clock(d)}</span></li>`; }).join('')}</ol>` : ''}
+      <div class="tools"><button type="button" data-gpx="${r.began}">GPX 파일</button><button type="button" data-del="${r.began}">삭제</button></div>` : ''}</article>`;
+    }).join('');
+}
+function openRun(id) {
+  opened = opened === id ? null : id; renderLog(); layer.clearLayers();
+  const r = runs.find(r => r.began === opened);
+  if (!r) return;
+  const line = L.polyline(r.tracks, { color: '#c43e25', weight: 5, interactive: false }).addTo(layer);
+  if (line.getBounds().isValid()) map.fitBounds(line.getBounds(), { padding: [30, 30], maxZoom: 17 });
+}
+$('log').onclick = e => {
+  const d = e.target.closest('button')?.dataset || {};
+  if (d.open) openRun(+d.open);
+  if (d.gpx) { const r = runs.find(r => r.began === +d.gpx); exportGpx(`run-${new Date(r.began).toLocaleDateString('sv')}`, r.tracks); }
+  if (d.del && sure(e.target)) { runs = runs.filter(r => r.began !== +d.del); save('runs', JSON.stringify(runs)); opened = null; layer.clearLayers(); renderLog(); }
+};
+
+// ---- 달리기 모드 ----
+let trail = null, ticker = null, lock = null, lastFix = 0, savedAt = 0, notice = '', voice = read('voice') !== 'off';
+function say(text) {
+  if (!voice || !window.speechSynthesis) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'ko-KR'; speechSynthesis.speak(u);
+}
+const spoken = ms => { const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return `${h ? h + '시간 ' : ''}${m ? m + '분 ' : ''}${s % 60}초`; };
+async function keepAwake() {
+  try { if (run && !run.paused && !document.hidden) lock = await navigator.wakeLock?.request('screen'); } catch {}
+}
+function keepRun() { savedAt = Date.now(); save('running', JSON.stringify(run.save(savedAt))); }
+document.addEventListener('visibilitychange', () => {
+  if (!run) return;
+  if (document.hidden) keepRun(); else { keepAwake(); tick(); }
+});
+addEventListener('pagehide', () => { if (run) keepRun(); });
+
+function enter(r) {
+  run = r; follow = true; notice = ''; lastFix = Date.now();
+  document.querySelector('main').hidden = true; $('resume').hidden = true; $('live').hidden = false;
+  if (pin) pin.setOpacity(0);
+  layer.clearLayers(); draw(run.course, run.length);
+  trail = L.polyline(run.tracks, { color: '#1a73e8', weight: 5, interactive: false }).addTo(layer);
+  if (me) map.setView(me, 17);
+  ticker = setInterval(tick, 1000);
+  keepAwake(); keepRun(); tick();
+}
+$('run').onclick = () => {
+  if (!me) { $('note').textContent = '달리려면 GPS가 필요해요. 위치 권한을 허용한 뒤 다시 눌러 주세요.'; locate(); return; }
+  enter(new Run(routes[chosen].coords, Date.now()));
+  // 아이폰은 버튼을 누른 순간 한 번 말해야 이후 음성이 나온다
+  say(`${(run.length / 1000).toFixed(1)}킬로미터 달리기를 시작합니다.`);
+};
+function onMove({ accuracy }) {
+  lastFix = Date.now();
+  for (const e of run.add(me, accuracy, lastFix)) {
+    if (e === 'km') {
+      const n = run.splits.length, t = run.splits[n - 1];
+      say(`${n}킬로미터. 이번 1킬로미터는 ${spoken(t - (run.splits[n - 2] || 0))}, 전체 시간은 ${spoken(t)}입니다.`);
+    }
+    if (e === 'off') { say('코스를 벗어났어요. 지도를 확인하세요.'); navigator.vibrate?.([300, 150, 300]); }
+    if (e === 'back') say('코스로 돌아왔어요.');
+    if (e === 'finish') { notice = '코스를 완주했어요. 일시정지를 누르면 기록을 저장할 수 있어요.'; say('코스를 완주했어요. 수고하셨습니다.'); navigator.vibrate?.(600); }
+  }
+  trail.setLatLngs(run.tracks);
+  if (follow) map.panTo(me);
+  if (lastFix - savedAt > 10000) keepRun();
+  tick();
+}
+function tick() {
+  const now = Date.now(), t = run.elapsed(now);
+  $('lDist').textContent = (run.dist / 1000).toFixed(2);
+  $('lTime').textContent = clock(t); $('lPace').textContent = pace(t, run.dist);
+  $('lLeft').textContent = (run.left / 1000).toFixed(2) + 'km';
+  $('pause').textContent = run.paused ? '계속 달리기' : '일시정지'; $('end').hidden = !run.paused; $('voice').hidden = run.paused;
+  const lost = !run.paused && now - lastFix > 20000;
+  $('live').classList.toggle('alert', run.off || lost);
+  const m = lost ? 'GPS 신호를 기다리고 있어요.' : run.off ? `코스에서 약 ${Math.round(run.away)}m 벗어났어요.` : notice ||
+    (run.paused ? '잠시 멈췄어요.' : !run.joined && run.away > 60 ? `코스까지 약 ${Math.round(run.away)}m 남았어요. 빨간 선으로 이동하세요.` : '화면을 켜 둔 채로 달려 주세요. 화면이 꺼지면 기록이 멈춰요.');
+  if ($('liveMsg').textContent !== m) $('liveMsg').textContent = m;
+}
+$('pause').onclick = () => {
+  const now = Date.now();
+  if (run.paused) { run.resume(now); lastFix = now; keepAwake(); say('다시 시작합니다.'); } else { run.pause(now); lock?.release?.(); lock = null; }
+  keepRun(); tick();
+};
+$('voice').onclick = () => { voice = !voice; save('voice', voice ? 'on' : 'off'); if (!voice) window.speechSynthesis?.cancel(); showVoice(); };
+function showVoice() { $('voice').textContent = voice ? '음성 켜짐' : '음성 꺼짐'; $('voice').setAttribute('aria-pressed', voice); }
+
+// 기록을 저장한다. 공간이 부족하면 false를 돌려주고 진행 중 기록은 그대로 둔다
+function record(r) {
+  if (r.dist >= 50) {
+    const next = [{ began: r.began, dist: Math.round(r.dist), time: Math.round(r.elapsed(Date.now())), splits: r.splits.map(Math.round), tracks: r.tracks.filter(t => t.length > 1).map(slim) }, ...runs];
+    if (!save('runs', JSON.stringify(next))) return false;
+    runs = next; navigator.storage?.persist?.();
+  }
+  try { localStorage.removeItem('running'); } catch {}
+  return true;
+}
+$('end').onclick = () => {
+  if (!record(run)) { notice = FULL; tick(); return; }
+  const done = run;
+  clearInterval(ticker); run = null; lock?.release?.(); lock = null;
+  $('live').hidden = true; document.querySelector('main').hidden = false;
+  clearRoutes(); pinned = false; // 다음 코스는 지금 있는 곳에서 찾는다
+  if (done.dist >= 50) { opened = null; tab('log'); openRun(done.began); }
+  else { tab('find'); $('status').hidden = false; $('status').textContent = '50m보다 짧아서 기록하지 않았어요.'; }
+};
+
+const half = load('running', null);
+if (half?.course) {
+  $('resume').hidden = false;
+  $('resumeGo').onclick = () => enter(Run.restore(half));
+  $('resumeEnd').onclick = () => { if (record(Run.restore(half))) { $('resume').hidden = true; tab('log'); } else $('resume').firstElementChild.textContent = FULL; };
+}
+showVoice();
