@@ -20,10 +20,12 @@ async function connect() {
       await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
       let n = 0; const wait = new Map();
       ws.onmessage = e => { const m = JSON.parse(e.data); wait.get(m.id)?.(m); wait.delete(m.id); };
-      return expression => new Promise((ok, no) => {
+      const js = expression => new Promise((ok, no) => {
         const id = ++n; wait.set(id, m => m.result?.exceptionDetails || m.error ? no(new Error(JSON.stringify(m))) : ok(m.result.result.value));
         ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
       });
+      if (!await js(`document.readyState === 'complete' && !!document.querySelector('#go')`)) throw new Error('아직 화면이 뜨지 않음');
+      return js;
     } catch { await sleep(1500); }
   }
   throw new Error('앱에 연결하지 못했습니다');
