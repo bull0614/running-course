@@ -177,7 +177,7 @@ const slim = c => c.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)]);
 $('keep').onclick = () => {
   const r = routes[chosen];
   if (saved.some(s => same(s, r))) return;
-  const next = [{ ...r, coords: slim(r.coords), marks: slim(r.marks || []), id: Date.now() }, ...saved];
+  const next = [{ ...r, coords: slim(r.coords), marks: slim(r.marks || []), ...(r.forks && { forks: slim(r.forks) }), id: Date.now() }, ...saved];
   if (!save('courses', JSON.stringify(next))) { $('note').textContent = FULL; return; }
   saved = next; navigator.storage?.persist?.();
   render(); $('note').textContent = "'저장한 코스'에서 다시 볼 수 있어요.";
@@ -287,10 +287,34 @@ function enter(r) {
 }
 $('run').onclick = () => {
   if (!me) { $('note').textContent = '달리려면 GPS가 필요해요. 위치 권한을 허용한 뒤 다시 눌러 주세요.'; locate(); return; }
-  enter(new Run(routes[chosen].coords, Date.now(), { marks: routes[chosen].marks || [] }));
+  enter(new Run(routes[chosen].coords, Date.now(), { marks: routes[chosen].marks || [], forks: routes[chosen].forks || null }));
   // 아이폰은 버튼을 누른 순간 한 번 말해야 이후 음성이 나온다
   say(`${(run.length / 1000).toFixed(1)}킬로미터 달리기를 시작합니다.`);
 };
+// ---- 길 안내 ----
+const TURN = { left: '좌회전', right: '우회전', 'slight-left': '왼쪽 길', 'slight-right': '오른쪽 길', uturn: '되돌아가기' };
+const ORDER = { left: '좌회전하세요', right: '우회전하세요', 'slight-left': '왼쪽 길로 가세요', 'slight-right': '오른쪽 길로 가세요', uturn: '왔던 길로 되돌아가세요' };
+const ARROW = {
+  left: 'M17 20V11H6M10 6 5 11l5 5', right: 'M7 20V11h11M14 6l5 5-5 5', 'slight-left': 'M16 20v-6L7 5M7 12V5h7', 'slight-right': 'M8 20v-6l9-9M17 12V5h-7',
+  uturn: 'M17 20V10a5 5 0 0 0-10 0v8M3 14l4 4 4-4', straight: 'M12 20V5M6 11l6-6 6 6',
+};
+const meters = m => m >= 1000 ? (m / 1000).toFixed(1) + '킬로미터' : Math.max(10, Math.round(m / 10) * 10) + '미터';
+const short = m => m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m / 10) * 10 + 'm';
+function sayTurn(event) {
+  const t = run.nextTurn, after = run.turns[t.index + 1], gap = after ? after.at - t.end : null;
+  if (event === 'soon') return say(`${meters(t.away)} 앞에서 ${ORDER[t.kind]}.`);
+  // 곧바로 또 꺾으면 이어서 알려 주고, 한참 직진이면 얼마나 가는지 알려 준다
+  say(ORDER[t.kind] + '.' + (gap !== null && gap < 40 ? ` 이어서 바로 ${ORDER[after.kind]}.` : gap === null ? ` 그다음 ${meters(run.length - t.end)} 가면 도착이에요.` : gap > 300 ? ` 그다음 ${meters(gap)} 직진입니다.` : ''));
+}
+function showNav() {
+  const on = run && run.joined && !run.off && !run.paused && !run.finished;
+  $('nav').hidden = !on;
+  if (!on) return;
+  const t = run.nextTurn;
+  $('nav').querySelector('path').setAttribute('d', ARROW[t && t.away <= 300 ? t.kind : 'straight']);
+  $('navAway').textContent = t && t.away < 10 ? '지금' : short(t ? t.away : run.left);
+  $('navText').textContent = t ? (t.away <= 300 ? TURN[t.kind] : '직진') : '도착까지 직진';
+}
 function onMove({ accuracy }, at = Date.now()) {
   lastFix = Date.now();
   for (const e of run.add(me, accuracy, at)) {
@@ -302,7 +326,9 @@ function onMove({ accuracy }, at = Date.now()) {
       say(`${Math.round(run.zebra / 10) * 10}미터 앞에 횡단보도가 ${run.group > 1 ? run.group + '개 이어져요' : '있어요'}.`);
       navigator.vibrate?.(200);
     }
-    if (e === 'off') { say('코스를 벗어났어요. 지도를 확인하세요.'); navigator.vibrate?.([300, 150, 300]); }
+    if (e === 'start') { const t = run.nextTurn; say(`${run.startHeading}쪽으로 출발하세요. ${t && t.away > 60 ? meters(t.away) + ' 직진입니다.' : ''}`); }
+    if (e === 'soon' || e === 'turn') sayTurn(e);
+    if (e === 'off') { const side = run.courseSide; say(`코스를 벗어났어요. 코스는 ${side ? side + ' ' : ''}${meters(run.away)} 거리에 있어요.`); navigator.vibrate?.([300, 150, 300]); }
     if (e === 'back') say('코스로 돌아왔어요.');
     if (e === 'finish') { notice = '코스를 완주했어요. 일시정지를 누르면 기록을 저장할 수 있어요.'; say('코스를 완주했어요. 수고하셨습니다.'); navigator.vibrate?.(600); }
   }
@@ -316,6 +342,7 @@ function tick() {
   $('lDist').textContent = (run.dist / 1000).toFixed(2);
   $('lTime').textContent = clock(t); $('lPace').textContent = pace(t, run.dist);
   $('lLeft').textContent = (run.left / 1000).toFixed(2) + 'km';
+  showNav();
   $('pause').textContent = run.paused ? '계속 달리기' : '일시정지'; $('end').hidden = !run.paused; $('voice').hidden = run.paused;
   const lost = !run.paused && now - lastFix > 20000;
   $('live').classList.toggle('alert', run.off || lost || denied);
@@ -348,7 +375,7 @@ $('end').onclick = () => {
   clearInterval(ticker); run = null;
   if (native) { native.stop(); locate(); }
   lock?.release?.(); lock = null;
-  $('live').hidden = true; document.querySelector('main').hidden = false;
+  $('live').hidden = $('nav').hidden = true; document.querySelector('main').hidden = false;
   clearRoutes(); pinned = false; // 다음 코스는 지금 있는 곳에서 찾는다
   if (done.dist >= 50) { opened = null; tab('log'); openRun(done.began); }
   else { tab('find'); $('status').hidden = false; $('status').textContent = '50m보다 짧아서 기록하지 않았어요.'; }

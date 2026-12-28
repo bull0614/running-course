@@ -262,6 +262,16 @@ function countUnmarked(g, ids, roads, marks) {
   }
   return spots.length;
 }
+// 길이 셋 이상 만나는 곳. 여기서 꺾을 때만 방향을 안내한다
+function findForks(g, path) {
+  const spots = new Set();
+  let v = g.start;
+  for (const e of path) {
+    if (g.adj[v].length > 2) spots.add(g.points[v]);
+    v = g.edges[e].a === v ? g.edges[e].b : g.edges[e].a;
+  }
+  return [...spots];
+}
 function describe(g, path, shape) {
   const [ids, roads] = toCoords(g, path), seen = new Set(), kinds = { path: 0, quiet: 0, busy: 0 };
   let length = 0, repeat = 0, trail = 0;
@@ -271,7 +281,7 @@ function describe(g, path, shape) {
     if (seen.has(e)) repeat += E.len; else seen.add(e);
   }
   const marks = findCrossings(g, ids);
-  return { shape, length, coords: ids.map(id => g.pos.get(id)), crossings: marks.length, marks, unmarked: countUnmarked(g, ids, roads, marks),
+  return { shape, length, coords: ids.map(id => g.pos.get(id)), crossings: marks.length, marks, forks: findForks(g, path), unmarked: countUnmarked(g, ids, roads, marks),
     repeat: repeat / length, trail: trail / length, path: kinds.path / length, quiet: kinds.quiet / length, busy: kinds.busy / length, seen, once: length - repeat };
 }
 const score = (r, target, trails, calm) => 5 * Math.abs(r.length - target) / target + r.repeat + (calm ? 2 : 0.6) * r.busy

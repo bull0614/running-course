@@ -27,7 +27,7 @@ test('한 바퀴: 거리, km 알림, 완주', () => {
 });
 test('출발 직후 완주로 처리하지 않는다', () => {
   const run = new Run(course, 0), [, ev] = go(run, 0, 90, 0);
-  assert.deepEqual(ev, []); assert.ok(run.left > 1850);
+  assert.deepEqual(ev, ['start']); assert.ok(run.left > 1850);
 });
 test('가만히 있으면 거리가 늘지 않는다', () => {
   const run = new Run(course, 0);
@@ -48,7 +48,7 @@ test('코스 이탈과 복귀를 한 번씩만 알린다', () => {
 test('출발점에 닿기 전에는 이탈 알림이 없다', () => {
   const run = new Run(course, 0), ev = [];
   for (let i = 0; i <= 100; i++) ev.push(...run.add(at(-300 + i * 3, 0), 10, i * 1000));
-  assert.deepEqual(ev, []); assert.ok(run.joined);
+  assert.deepEqual(ev, ['start']); assert.ok(run.joined);
 });
 test('쉬는 동안의 시간과 이동은 빼고, 저장 후 이어 달린다', () => {
   let run = new Run(course, 0); let [t] = go(run, 0, 300, 0); const d = run.dist;
@@ -100,6 +100,51 @@ test('두 바퀴 코스: 진행 거리와 횡단보도 안내가 바퀴마다 �
     assert.ok(Math.abs(run.progress - s) < 40, `${s}m: ${run.progress}`);
   }
   assert.equal(n, 2); assert.ok(end > 3900);
+});
+test('길 안내: 갈림길에서만, 50m 전과 바로 앞에서 한 번씩 말한다', () => {
+  // 동쪽 300m → 북쪽(좌회전) 200m → 동쪽(우회전) 200m, 갈림길이 아닌 곳에서 북쪽으로 굽음 → 200m
+  const xy = [[0, 0], [150, 0], [300, 0], [300, 200], [500, 200], [500, 400]], path = xy.map(p => at(...p));
+  const run = new Run(path, 0, { forks: [path[1], path[2], path[3]] }), said = [];
+  assert.deepEqual(run.turns.map(t => [Math.round(t.at), t.kind]), [[300, 'left'], [500, 'right']]);
+  assert.equal(run.startHeading, '동');
+  let t = 0, r = 5; const rnd = () => (r = r * 16807 % 2147483647) / 2147483647 - .5;
+  for (let s = 0; s <= 900; s += 3) {
+    let i = 1, q = s; const len = i => Math.hypot(xy[i][0] - xy[i - 1][0], xy[i][1] - xy[i - 1][1]);
+    while (i < 5 && q > len(i)) q -= len(i++);
+    const f = Math.min(1, q / len(i)), x = xy[i - 1][0] + (xy[i][0] - xy[i - 1][0]) * f, y = xy[i - 1][1] + (xy[i][1] - xy[i - 1][1]) * f;
+    for (const e of run.add(at(x + rnd() * 6, y + rnd() * 6), 10, t += 1000)) if (/start|soon|turn/.test(e)) said.push([e, s, run.nextTurn?.kind]);
+  }
+  assert.deepEqual(said.map(a => a[0]), ['start', 'soon', 'turn', 'soon', 'turn']);
+  assert.deepEqual(said.slice(1).map(a => a[2]), ['left', 'left', 'right', 'right'], '안내하는 순간의 다음 회전이 맞다');
+  assert.ok(Math.abs(said[1][1] - 248) < 12 && Math.abs(said[2][1] - 284) < 12, JSON.stringify(said));
+});
+test('길 안내: 되돌아가기, 급커브, 지그재그를 구분한다', () => {
+  const turns = (...xy) => new Run(xy.map(p => at(...p)), 0, { forks: xy.slice(1, -1).map(p => at(...p)) }).turns.map(t => t.kind);
+  assert.deepEqual(turns([0, 0], [200, 0], [0, 0]), ['uturn']);
+  assert.deepEqual(turns([0, 0], [200, 0], [200, 12], [0, 12]), ['left']);
+  assert.deepEqual(turns([0, 0], [200, 0], [200, -12], [0, -12]), ['right']);
+  assert.deepEqual(turns([0, 0], [200, 0], [200, 8], [400, 8]), []);
+  assert.deepEqual(turns([0, 0], [200, 0], [350, 130]), ['slight-left']);
+});
+test('이탈하면 달리던 방향을 기준으로 코스가 있는 쪽을 알려 준다', () => {
+  const side = (dx, dy) => { // 동쪽으로 달리다가 (dx, dy) 방향으로 벗어난다
+    const run = new Run([at(0, 0), at(1000, 0)], 0, {}); let t = 0, got;
+    for (let x = 0; x <= 200; x += 3) run.add(at(x, 0), 10, t += 1000);
+    for (let i = 1; i < 60 && !got; i++) if (run.add(at(200 + dx * i, dy * i), 10, t += 1000).includes('off')) got = run.courseSide;
+    return got;
+  };
+  assert.equal(side(0, 3), '뒤쪽'); assert.equal(side(2.6, 1.2), '오른쪽'); assert.equal(side(2.6, -1.2), '왼쪽');
+});
+test('두 바퀴 코스에서 다른 구간을 가로질러도 바퀴를 건너뛰지 않는다', () => {
+  const lap = [0, 250, 500, 750, 1000, 1500, 2000].map(s => at(...point(s))), run = new Run([...lap, ...lap.slice(1)], 0, {});
+  let t = 0;
+  for (let s = 0; s <= 250; s += 3) run.add(at(...point(s)), 10, t += 1000);
+  // 250m 지점에서 북쪽으로 사각형을 가로질러 맞은편(1250m) 길을 넘어갔다가 되돌아온다
+  for (let y = 0; y <= 560; y += 3) run.add(at(250, y), 10, t += 1000);
+  assert.ok(run.off); assert.ok(run.progress < 320, run.progress);
+  // 맞은편 길을 실제로 따라 달리기 시작하면 첫 바퀴의 그 지점으로 옮겨 간다
+  for (let x = 250; x >= 150; x -= 3) run.add(at(x, 500), 10, t += 1000);
+  assert.ok(!run.off); assert.ok(Math.abs(run.progress - 1350) < 40, run.progress);
 });
 test('표시 형식', () => {
   assert.equal(clock(65000), '1:05'); assert.equal(clock(3725000), '1:02:05');
