@@ -22,7 +22,7 @@ async function load(start, km) {
   throw last;
 }
 
-onmessage = async ({ data: { id, start, km, seed } }) => {
+onmessage = async ({ data: { id, start, km, seed, trails } }) => {
   const send = m => postMessage({ id, ...m });
   try {
     send({ step: 'load' });
@@ -31,7 +31,7 @@ onmessage = async ({ data: { id, start, km, seed } }) => {
     send({ step: 'plan', progress: 0 });
     const g = buildGraph(elements, start);
     if (!g || g.startGap > 500) return send({ error: 'noroad' });
-    const routes = recommend(g, km, { seed, onProgress: progress => send({ step: 'plan', progress }) });
+    const routes = recommend(g, km, { seed, trails, onProgress: progress => send({ step: 'plan', progress }) });
     send(routes.length ? { routes } : { error: 'noroute' });
   } catch (e) { console.error(e); send({ error: 'internal' }); }
 };

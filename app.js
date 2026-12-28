@@ -81,7 +81,7 @@ function find() {
   if (!start || !$('form').reportValidity()) return;
   clearRoutes();
   busy = true; $('go').disabled = true; $('status').hidden = false;
-  worker.postMessage({ id: job, start, km: +$('km').value, seed });
+  worker.postMessage({ id: job, start, km: +$('km').value, seed, trails: $('trails').checked });
 }
 worker.onmessage = ({ data: m }) => {
   if (m.id !== job) return;
@@ -92,6 +92,7 @@ worker.onmessage = ({ data: m }) => {
   busy = false; $('go').disabled = false;
   if (m.error) { $('status').textContent = ERRORS[m.error]; return; }
   show(m.routes);
+  if ($('trails').checked && !m.routes.some(r => r.trail >= 0.2)) $('note').textContent = '근처에 산책로가 많지 않아요. 가장 달리기 좋은 길로 골랐어요.';
 };
 worker.onerror = () => { busy = false; $('go').disabled = !start; $('status').hidden = false; $('status').textContent = ERRORS.internal; };
 $('form').onsubmit = e => { e.preventDefault(); seed = 0; $('km').blur(); find(); };
@@ -110,7 +111,7 @@ function time(m) {
 function render() {
   $('cards').innerHTML = routes.map((r, i) => `<button type="button" data-i="${i}" aria-pressed="${i === chosen}">
     <b>${(r.length / 1000).toFixed(1)}km</b>${time(r.length)}, ${r.shape === 'loop' ? '한 바퀴 코스' : '왕복 코스'}
-    <small>보행로 ${pct(r.path)}, 큰길 ${pct(r.busy)}, <span class="key">${ZEBRA}</span>횡단보도 ${r.crossings}곳${r.shape === 'loop' && r.repeat >= 0.05 ? `, 겹치는 길 ${pct(r.repeat)}` : ''}</small></button>`).join('');
+    <small>${r.trail === undefined ? `보행로 ${pct(r.path)}` : `산책로 ${pct(r.trail)}`}, 큰길 ${pct(r.busy)}, <span class="key">${ZEBRA}</span>횡단보도 ${r.crossings}곳${r.shape === 'loop' && r.repeat >= 0.05 ? `, 겹치는 길 ${pct(r.repeat)}` : ''}</small></button>`).join('');
   $('keep').textContent = saved.some(r => same(r, routes[chosen])) ? '저장했어요' : '코스 저장';
   layer.clearLayers();
   routes.forEach((r, i) => { if (i !== chosen) L.polyline(r.coords, { color: '#6a6260', weight: 4, opacity: .45, interactive: false }).addTo(layer); });
@@ -145,6 +146,8 @@ for (let s = 240; s <= 540; s += 15) $('pace').add(new Option(`${Math.floor(s / 
 $('pace').value = read('pace') || 360;
 if ($('pace').selectedIndex < 0) $('pace').value = 360;
 $('pace').onchange = () => { save('pace', $('pace').value); if (routes.length) render(); };
+$('trails').checked = read('trails') !== 'off';
+$('trails').onchange = () => { save('trails', $('trails').checked ? 'on' : 'off'); clearRoutes(); };
 if (read('km')) $('km').value = read('km');
 sync(); locate();
 

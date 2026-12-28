@@ -55,3 +55,8 @@ dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px
 .zebra svg{width:22px;height:22px;border:2px solid #fff;box-shadow:0 1px 3px #0006}
 .far .zebra svg{width:10px;height:10px;margin:6px;border-width:1.5px;border-radius:50%;box-shadow:none}.far .zebra path{display:none}
 .key svg{display:inline-block;width:16px;height:16px;vertical-align:-3px;margin-right:3px;border-radius:4px}
+form .switch{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;margin-top:12px;font-size:16px;font-weight:600;cursor:pointer}
+.switch small{display:block;font-size:14px;font-weight:400;color:var(--soft)}
+.switch input{appearance:none;flex:none;width:52px;height:32px;margin:0;border-radius:16px;background:#8b827f;cursor:pointer}
+.switch input::before{content:"";display:block;width:26px;height:26px;margin:3px;border-radius:50%;background:#fff}
+.switch input:checked{background:var(--track)}.switch input:checked::before{margin-left:23px}

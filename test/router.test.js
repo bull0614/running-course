@@ -49,6 +49,24 @@ test('왕복 코스의 횡단보도: 선으로만 그려진 곳도 찾고, 돌�
   const [r] = recommend(buildGraph(els, S), 5);
   assert.equal(r.marks.length, 1); assert.equal(r.crossings, 2);
 });
+test('산책로 우선: 차도 옆 인도가 아니라 떨어진 산책로를 고른다', () => {
+  // 도시 옆 200m 떨어진 강변길. 강변길과 도시는 곳곳에서 이어진다
+  const els = city(), base = els.filter(e => e.lat), row = i => at((i - 22) * 110, -350);
+  const river = Array.from({ length: 45 }, (_, i) => { const [lat, lon] = row(i); els.push({ type: 'node', id: 5e6 + i, lat, lon }); return 5e6 + i; });
+  els.push({ type: 'way', id: 1, nodes: river, tags: { highway: 'footway' } });
+  for (let i = 2; i < 45; i += 6) {
+    const near = base.reduce((a, b) => dist([a.lat, a.lon], row(i)) < dist([b.lat, b.lon], row(i)) ? a : b);
+    els.push({ type: 'way', id: 100 + i, nodes: [near.id, river[i]], tags: { highway: 'footway' } });
+  }
+  // 차도 바로 옆 인도는 산책로로 세지 않는다
+  const [a, b] = [at(-300, 8), at(300, 8)];
+  const road = [{ type: 'node', id: 1, lat: S[0], lon: S[1] - .003 }, { type: 'node', id: 2, lat: S[0], lon: S[1] + .003 },
+    { type: 'node', id: 3, lat: a[0], lon: a[1] }, { type: 'node', id: 4, lat: b[0], lon: b[1] },
+    { type: 'way', id: 7, nodes: [1, 2], tags: { highway: 'primary' } }, { type: 'way', id: 8, nodes: [1, 3, 4, 2], tags: { highway: 'footway' } }];
+  assert.ok(buildGraph(road, S).edges.every(e => !e.trail));
+  const avg = trails => { const r = recommend(buildGraph(els, S), 5, { trails }); return r.reduce((s, x) => s + x.trail, 0) / r.length; };
+  assert.ok(avg(true) > avg(false) + .1, `${avg(true)} > ${avg(false)}`);
+});
 test('외딴 길이 더 가까워도 본 도로망에서 출발', () => {
   const [a, b] = [at(1, 1), at(20, 1)];
   const els = [...city(), { type: 'node', id: 9e6, lat: a[0], lon: a[1] }, { type: 'node', id: 9e6 + 1, lat: b[0], lon: b[1] },
