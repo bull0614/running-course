@@ -51,3 +51,7 @@ li i{height:12px;border-radius:3px;background:var(--track)}
 dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0 14px}dt{font-size:14px;color:var(--soft)}dd{margin:0;font-size:24px;font-weight:700}
 #live .row .main{flex:2}#voice{flex:1;border:1px solid var(--line);border-radius:12px;background:#fff;font-weight:600}
 @media(min-width:800px){#live{width:380px;padding:24px}.dock{margin:0 -24px;padding-inline:24px;bottom:-24px}}
+.zebra svg,.key svg{display:block;border-radius:5px;background:#1f5fbf}
+.zebra svg{width:22px;height:22px;border:2px solid #fff;box-shadow:0 1px 3px #0006}
+.far .zebra svg{width:10px;height:10px;margin:6px;border-width:1.5px;border-radius:50%;box-shadow:none}.far .zebra path{display:none}
+.key svg{display:inline-block;width:16px;height:16px;vertical-align:-3px;margin-right:3px;border-radius:4px}

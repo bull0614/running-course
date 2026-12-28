@@ -54,12 +54,14 @@ export function buildGraph(elements, start) {
       if (e.lat === undefined) crossings.add(e.id); else pos.set(e.id, [e.lat, e.lon]);
     } else if (e.type === 'way') {
       const c = classify(e.tags);
-      if (c) ways.push({ c, nodes: e.nodes });
+      if (c) ways.push({ c, nodes: e.nodes, zebra: e.tags.footway === 'crossing' });
     }
   }
   const uses = new Map();
   for (const w of ways) {
     w.nodes = w.nodes.filter(id => pos.has(id));
+    // 횡단보도가 점 없이 선으로만 그려진 곳은 가운데 점을 횡단보도로 본다
+    if (w.zebra && w.nodes.length && !w.nodes.some(id => crossings.has(id))) crossings.add(w.nodes[w.nodes.length >> 1]);
     w.nodes.forEach((id, i) => uses.set(id, (uses.get(id) || 0) + (i === 0 || i === w.nodes.length - 1 ? 2 : 1)));
   }
   // 어느 섬(연결 덩어리)이 본 도로망인지 먼저 구해 외딴 길에 출발점이 잡히지 않게 한다
@@ -200,13 +202,13 @@ function toCoords(g, path) {
   }
   return ids;
 }
-function countCrossings(g, ids) {
+function findCrossings(g, ids) {
   const spots = [];
   for (const id of new Set(ids)) if (g.crossings.has(id)) {
     const p = g.pos.get(id);
     if (!spots.some(q => dist(p, q) < 30)) spots.push(p); // 한 교차로의 중복 표시는 하나로
   }
-  return spots.length;
+  return spots;
 }
 function describe(g, path, shape) {
   const ids = toCoords(g, path), seen = new Set(), kinds = { path: 0, quiet: 0, busy: 0 };
@@ -216,7 +218,8 @@ function describe(g, path, shape) {
     length += E.len; kinds[E.kind] += E.len;
     if (seen.has(e)) repeat += E.len; else seen.add(e);
   }
-  return { shape, length, coords: ids.map(id => g.pos.get(id)), crossings: countCrossings(g, ids),
+  const marks = findCrossings(g, ids);
+  return { shape, length, coords: ids.map(id => g.pos.get(id)), crossings: marks.length, marks,
     repeat: repeat / length, path: kinds.path / length, quiet: kinds.quiet / length, busy: kinds.busy / length, seen };
 }
 const score = (r, target) => 5 * Math.abs(r.length - target) / target + r.repeat + 0.6 * r.busy
@@ -250,7 +253,9 @@ function outAndBack(g, target) {
     run += d; half1.push(b);
   }
   r.coords = [...half1, ...half1.slice(0, -1).reverse()];
-  r.length = target; r.repeat = 0.5; r.crossings *= 2;
+  r.length = target; r.repeat = 0.5;
+  r.marks = r.marks.filter(p => half1.includes(p)); // 돌아서는 지점 너머는 뺀다
+  r.crossings = r.marks.length * 2;
   return r;
 }
 

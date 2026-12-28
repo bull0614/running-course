@@ -30,6 +30,8 @@ for (const km of [1, 3, 5, 10]) test(`${km}km 순환 코스`, () => {
     assert.ok(Math.abs(length(r.coords) - r.length) < 2, '표시 길이와 실제 선 길이 일치');
     assert.deepEqual(r.coords[0], r.coords.at(-1));
     assert.ok(dist(r.coords[0], S) < 120);
+    assert.equal(r.marks.length, r.crossings);
+    assert.ok(r.marks.every(p => r.coords.includes(p)), '횡단보도는 코스 위에 있다');
   }
 });
 test('외길뿐이면 정확한 거리의 왕복 코스', () => {
@@ -38,6 +40,14 @@ test('외길뿐이면 정확한 거리의 왕복 코스', () => {
   const [r, ...rest] = recommend(buildGraph(els, S), 5);
   assert.equal(rest.length, 0); assert.equal(r.shape, 'back');
   assert.ok(Math.abs(length(r.coords) - 5000) < 2);
+});
+test('왕복 코스의 횡단보도: 선으로만 그려진 곳도 찾고, 돌아서는 곳 너머는 뺀다', () => {
+  const els = Array.from({ length: 50 }, (_, i) => { const [lat, lon] = at(i * 100, 0); return { type: 'node', id: i + 1, lat, lon }; });
+  const ids = els.map(e => e.id), way = (id, nodes, tags) => els.push({ type: 'way', id, nodes, tags });
+  way(90, ids.slice(0, 11), { highway: 'path' }); way(91, ids.slice(10, 12), { highway: 'footway', footway: 'crossing' });
+  way(92, ids.slice(11), { highway: 'path' }); els.push({ type: 'node', id: 45 });
+  const [r] = recommend(buildGraph(els, S), 5);
+  assert.equal(r.marks.length, 1); assert.equal(r.crossings, 2);
 });
 test('외딴 길이 더 가까워도 본 도로망에서 출발', () => {
   const [a, b] = [at(1, 1), at(20, 1)];

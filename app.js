@@ -17,6 +17,10 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 new ResizeObserver(() => map.invalidateSize()).observe($('map'));
 const icon = (cls, size, html = '') => L.divIcon({ className: cls, iconSize: [size, size], html });
 const layer = L.layerGroup().addTo(map);
+const ZEBRA = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4v12M8.3 4v12M11.7 4v12M15 4v12" stroke="#fff" stroke-width="2"/></svg>';
+// 멀리서 볼 때는 횡단보도를 작은 점으로 줄여 코스를 가리지 않게 한다
+const zoomed = () => $('map').classList.toggle('far', map.getZoom() < 15);
+map.on('zoomend', zoomed); zoomed();
 
 let start = null, me = null, meDot = null, pinned = false, pin = null;
 function load(k, or) { try { return JSON.parse(localStorage.getItem(k)) ?? or; } catch { return or; } }
@@ -106,15 +110,16 @@ function time(m) {
 function render() {
   $('cards').innerHTML = routes.map((r, i) => `<button type="button" data-i="${i}" aria-pressed="${i === chosen}">
     <b>${(r.length / 1000).toFixed(1)}km</b>${time(r.length)}, ${r.shape === 'loop' ? '한 바퀴 코스' : '왕복 코스'}
-    <small>보행로 ${pct(r.path)}, 큰길 ${pct(r.busy)}, 횡단보도 ${r.crossings}곳${r.shape === 'loop' && r.repeat >= 0.05 ? `, 겹치는 길 ${pct(r.repeat)}` : ''}</small></button>`).join('');
+    <small>보행로 ${pct(r.path)}, 큰길 ${pct(r.busy)}, <span class="key">${ZEBRA}</span>횡단보도 ${r.crossings}곳${r.shape === 'loop' && r.repeat >= 0.05 ? `, 겹치는 길 ${pct(r.repeat)}` : ''}</small></button>`).join('');
   $('keep').textContent = saved.some(r => same(r, routes[chosen])) ? '저장했어요' : '코스 저장';
   layer.clearLayers();
   routes.forEach((r, i) => { if (i !== chosen) L.polyline(r.coords, { color: '#6a6260', weight: 4, opacity: .45, interactive: false }).addTo(layer); });
-  draw(routes[chosen].coords, routes[chosen].length);
+  draw(routes[chosen].coords, routes[chosen].length, routes[chosen].marks);
 }
-function draw(coords, length) {
+function draw(coords, length, marks = []) {
   L.polyline(coords, { color: '#fff', weight: 9, interactive: false }).addTo(layer);
   const line = L.polyline(coords, { color: '#c43e25', weight: 5, interactive: false }).addTo(layer);
+  for (const p of marks) L.marker(p, { icon: icon('zebra', 22, ZEBRA), interactive: false, zIndexOffset: -500 }).addTo(layer);
   // 1km마다 숫자를 찍어 방향과 진행 정도를 알려 준다
   for (let i = 1, run = 0, km = 1; i < coords.length; i++) {
     const a = coords[i - 1], b = coords[i], d = dist(a, b);
@@ -164,7 +169,7 @@ const slim = c => c.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)]);
 $('keep').onclick = () => {
   const r = routes[chosen];
   if (saved.some(s => same(s, r))) return;
-  const next = [{ ...r, coords: slim(r.coords), id: Date.now() }, ...saved];
+  const next = [{ ...r, coords: slim(r.coords), marks: slim(r.marks || []), id: Date.now() }, ...saved];
   if (!save('courses', JSON.stringify(next))) { $('note').textContent = FULL; return; }
   saved = next; navigator.storage?.persist?.();
   render(); $('note').textContent = "'저장한 코스'에서 다시 볼 수 있어요.";
@@ -258,7 +263,7 @@ function enter(r) {
   run = r; follow = true; notice = ''; lastFix = Date.now();
   document.querySelector('main').hidden = true; $('resume').hidden = true; $('live').hidden = false;
   if (pin) pin.setOpacity(0);
-  layer.clearLayers(); draw(run.course, run.length);
+  layer.clearLayers(); draw(run.course, run.length, run.marks);
   trail = L.polyline(run.tracks, { color: '#1a73e8', weight: 5, interactive: false }).addTo(layer);
   if (me) map.setView(me, 17);
   ticker = setInterval(tick, 1000);
@@ -274,7 +279,7 @@ function enter(r) {
 }
 $('run').onclick = () => {
   if (!me) { $('note').textContent = '달리려면 GPS가 필요해요. 위치 권한을 허용한 뒤 다시 눌러 주세요.'; locate(); return; }
-  enter(new Run(routes[chosen].coords, Date.now()));
+  enter(new Run(routes[chosen].coords, Date.now(), { marks: routes[chosen].marks || [] }));
   // 아이폰은 버튼을 누른 순간 한 번 말해야 이후 음성이 나온다
   say(`${(run.length / 1000).toFixed(1)}킬로미터 달리기를 시작합니다.`);
 };

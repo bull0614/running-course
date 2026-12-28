@@ -20,7 +20,7 @@ export class Run {
     this.cum = [0];
     for (let i = 1; i < course.length; i++) this.cum.push(this.cum[i - 1] + dist(course[i - 1], course[i]));
     Object.assign(this, { began: now, dist: 0, active: 0, since: now, tracks: [[]], splits: [], progress: 0,
-      joined: false, off: false, away: 0, strays: 0, finished: false }, saved);
+      marks: [], joined: false, off: false, away: 0, strays: 0, finished: false }, saved);
     this.last = null; // 마지막으로 인정한 위치 {p, t}
   }
   get length() { return this.cum.at(-1); }
@@ -88,8 +88,8 @@ export class Run {
 
   // 앱이 닫혀도 이어 달릴 수 있게 저장하는 상태. 이어 할 때는 일시정지 상태다.
   save(now) {
-    const { course, began, dist, tracks, splits, progress, joined, finished } = this;
-    return { course, began, dist, tracks, splits, progress, joined, finished, active: this.elapsed(now), since: null };
+    const { course, marks, began, dist, tracks, splits, progress, joined, finished } = this;
+    return { course, marks, began, dist, tracks, splits, progress, joined, finished, active: this.elapsed(now), since: null };
   }
   static restore(s) { return new Run(s.course, s.began, s); }
 }
@@ -109,6 +109,6 @@ export function weekStart(now) {
 
 export function gpx(name, tracks) {
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="running-course" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${name}</name>${
+<gpx version="1.1" creator="LoopRun" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${name}</name>${
   tracks.map(t => '<trkseg>' + t.map(([a, b]) => `<trkpt lat="${a.toFixed(6)}" lon="${b.toFixed(6)}"/>`).join('') + '</trkseg>').join('')}</trk></gpx>`;
 }
