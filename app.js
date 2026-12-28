@@ -1,5 +1,6 @@
 import { dist } from './router.js';
 import { Run, clock, pace, gpx, weekStart } from './run.js';
+import { native } from './native.js';
 const $ = id => document.getElementById(id);
 const ERRORS = {
   network: '지도 데이터를 받지 못했어요. 인터넷 연결을 확인하고 잠시 뒤 다시 눌러 주세요.',
@@ -37,13 +38,16 @@ function clearRoutes() {
 
 // GPS: 첫 위치를 출발점으로 삼고, 이후엔 달리는 동안 파란 점만 따라 움직인다
 let watch = null;
+function showMe() {
+  if (meDot) meDot.setLatLng(me); else meDot = L.marker(me, { icon: icon('me', 18), interactive: false, zIndexOffset: 1000 }).addTo(map);
+}
 function locate() {
   if (!navigator.geolocation) { $('where').textContent = '이 브라우저는 위치를 쓸 수 없어요. ' + PICK; return; }
   if (watch !== null) navigator.geolocation.clearWatch(watch);
   let first = true;
   watch = navigator.geolocation.watchPosition(({ coords: c }) => {
     me = [c.latitude, c.longitude];
-    if (meDot) meDot.setLatLng(me); else meDot = L.marker(me, { icon: icon('me', 18), interactive: false, zIndexOffset: 1000 }).addTo(map);
+    showMe();
     if (run) { onMove(c); return; }
     // 코스를 고르기 전이라면 더 정확한 위치가 잡힐 때 출발점도 고친다
     if (!pinned && !routes.length && !busy && (!start || dist(start, me) > 20)) {
@@ -142,6 +146,7 @@ sync(); locate();
 // ---- 파일로 내보내기 ----
 const day = t => new Date(t).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
 async function exportGpx(name, tracks) {
+  if (native) return native.share(name + '.gpx', gpx(name, tracks));
   const file = new File([gpx(name, tracks)], name + '.gpx', { type: 'application/gpx+xml' });
   // 휴대폰은 공유 창으로 시계 앱이나 Strava에 바로 넘기고, 안 되면 내려받는다
   if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) {
@@ -229,14 +234,17 @@ $('log').onclick = e => {
 };
 
 // ---- 달리기 모드 ----
-let trail = null, ticker = null, lock = null, lastFix = 0, savedAt = 0, notice = '', voice = read('voice') !== 'off';
+let trail = null, ticker = null, lock = null, lastFix = 0, savedAt = 0, notice = '', voice = read('voice') !== 'off', denied = false;
 function say(text) {
-  if (!voice || !window.speechSynthesis) return;
+  if (!voice) return;
+  if (native) return native.say(text);
+  if (!window.speechSynthesis) return;
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'ko-KR'; speechSynthesis.speak(u);
 }
 const spoken = ms => { const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return `${h ? h + '시간 ' : ''}${m ? m + '분 ' : ''}${s % 60}초`; };
 async function keepAwake() {
+  if (native) return; // 앱은 화면이 꺼져도 기록한다
   try { if (run && !run.paused && !document.hidden) lock = await navigator.wakeLock?.request('screen'); } catch {}
 }
 function keepRun() { savedAt = Date.now(); save('running', JSON.stringify(run.save(savedAt))); }
@@ -254,6 +262,14 @@ function enter(r) {
   trail = L.polyline(run.tracks, { color: '#1a73e8', weight: 5, interactive: false }).addTo(layer);
   if (me) map.setView(me, 17);
   ticker = setInterval(tick, 1000);
+  if (native) {
+    if (watch !== null) navigator.geolocation.clearWatch(watch);
+    watch = null; denied = false;
+    native.track((p, t) => {
+      denied = false; me = [p.latitude, p.longitude];
+      showMe(); onMove(p, t);
+    }, e => { denied = e.code === 'NOT_AUTHORIZED'; tick(); });
+  }
   keepAwake(); keepRun(); tick();
 }
 $('run').onclick = () => {
@@ -262,9 +278,9 @@ $('run').onclick = () => {
   // 아이폰은 버튼을 누른 순간 한 번 말해야 이후 음성이 나온다
   say(`${(run.length / 1000).toFixed(1)}킬로미터 달리기를 시작합니다.`);
 };
-function onMove({ accuracy }) {
+function onMove({ accuracy }, at = Date.now()) {
   lastFix = Date.now();
-  for (const e of run.add(me, accuracy, lastFix)) {
+  for (const e of run.add(me, accuracy, at)) {
     if (e === 'km') {
       const n = run.splits.length, t = run.splits[n - 1];
       say(`${n}킬로미터. 이번 1킬로미터는 ${spoken(t - (run.splits[n - 2] || 0))}, 전체 시간은 ${spoken(t)}입니다.`);
@@ -285,9 +301,9 @@ function tick() {
   $('lLeft').textContent = (run.left / 1000).toFixed(2) + 'km';
   $('pause').textContent = run.paused ? '계속 달리기' : '일시정지'; $('end').hidden = !run.paused; $('voice').hidden = run.paused;
   const lost = !run.paused && now - lastFix > 20000;
-  $('live').classList.toggle('alert', run.off || lost);
-  const m = lost ? 'GPS 신호를 기다리고 있어요.' : run.off ? `코스에서 약 ${Math.round(run.away)}m 벗어났어요.` : notice ||
-    (run.paused ? '잠시 멈췄어요.' : !run.joined && run.away > 60 ? `코스까지 약 ${Math.round(run.away)}m 남았어요. 빨간 선으로 이동하세요.` : '화면을 켜 둔 채로 달려 주세요. 화면이 꺼지면 기록이 멈춰요.');
+  $('live').classList.toggle('alert', run.off || lost || denied);
+  const m = denied ? '위치 권한이 꺼져 있어 기록할 수 없어요. 여기를 눌러 허용해 주세요.' : lost ? 'GPS 신호를 기다리고 있어요.' : run.off ? `코스에서 약 ${Math.round(run.away)}m 벗어났어요.` : notice ||
+    (run.paused ? '잠시 멈췄어요.' : !run.joined && run.away > 60 ? `코스까지 약 ${Math.round(run.away)}m 남았어요. 빨간 선으로 이동하세요.` : native ? '화면을 꺼도 계속 기록해요.' : '화면을 켜 둔 채로 달려 주세요. 화면이 꺼지면 기록이 멈춰요.');
   if ($('liveMsg').textContent !== m) $('liveMsg').textContent = m;
 }
 $('pause').onclick = () => {
@@ -295,7 +311,8 @@ $('pause').onclick = () => {
   if (run.paused) { run.resume(now); lastFix = now; keepAwake(); say('다시 시작합니다.'); } else { run.pause(now); lock?.release?.(); lock = null; }
   keepRun(); tick();
 };
-$('voice').onclick = () => { voice = !voice; save('voice', voice ? 'on' : 'off'); if (!voice) window.speechSynthesis?.cancel(); showVoice(); };
+$('liveMsg').onclick = () => { if (denied) native.settings(); };
+$('voice').onclick = () => { voice = !voice; save('voice', voice ? 'on' : 'off'); if (!voice) native ? native.hush() : window.speechSynthesis?.cancel(); showVoice(); };
 function showVoice() { $('voice').textContent = voice ? '음성 켜짐' : '음성 꺼짐'; $('voice').setAttribute('aria-pressed', voice); }
 
 // 기록을 저장한다. 공간이 부족하면 false를 돌려주고 진행 중 기록은 그대로 둔다
@@ -311,7 +328,9 @@ function record(r) {
 $('end').onclick = () => {
   if (!record(run)) { notice = FULL; tick(); return; }
   const done = run;
-  clearInterval(ticker); run = null; lock?.release?.(); lock = null;
+  clearInterval(ticker); run = null;
+  if (native) { native.stop(); locate(); }
+  lock?.release?.(); lock = null;
   $('live').hidden = true; document.querySelector('main').hidden = false;
   clearRoutes(); pinned = false; // 다음 코스는 지금 있는 곳에서 찾는다
   if (done.dist >= 50) { opened = null; tab('log'); openRun(done.began); }

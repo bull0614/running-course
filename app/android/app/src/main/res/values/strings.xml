@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">런닝코스</string>
+    <string name="title_activity_main">런닝코스</string>
+    <string name="package_name">io.github.bull0614.runningcourse</string>
+    <string name="custom_url_scheme">io.github.bull0614.runningcourse</string>
+    <string name="capacitor_background_geolocation_notification_channel_name">달리기 기록</string>
+    <string name="capacitor_background_geolocation_notification_icon">drawable/ic_tracking</string>
+    <string name="capacitor_background_geolocation_notification_color">#c43e25</string>
+</resources>

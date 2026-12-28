@@ -1,0 +1,8 @@
+{
+  "appId": "io.github.bull0614.runningcourse",
+  "appName": "런닝코스",
+  "webDir": "www",
+  "appendUserAgent": "RunningCourse/1.0",
+  "backgroundColor": "#ffffff",
+  "android": { "useLegacyBridge": true }
+}
