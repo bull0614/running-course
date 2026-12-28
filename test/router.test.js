@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildGraph, recommend, classify, dist } from '../router.js';
+import { buildGraph, recommend, reroute, classify, dist } from '../router.js';
 
 const S = [37.55, 126.99];
 const at = (x, y) => [S[0] + y / 111195, S[1] + x / (111195 * Math.cos(S[0] * Math.PI / 180))];
@@ -106,4 +106,25 @@ test('달릴 수 없는 길 제외', () => {
   assert.equal(classify({ highway: 'motorway' }), null);
   assert.equal(classify({ highway: 'footway', access: 'private' }), null);
   assert.ok(classify({ highway: 'path', access: 'no', foot: 'yes' }));
+});
+
+test('달리는 중에 코스 바꾸기: 출발점으로 돌아오고, 거리를 맞추고, 달린 길을 피한다', () => {
+  const els = city(), first = recommend(buildGraph(els, S), 5)[0], home = first.coords[0];
+  let s = 0, i = 0; while (s < 2000) s += dist(first.coords[i], first.coords[++i]);
+  const here = first.coords[i], left = first.length - s, g = buildGraph(els, here, [home]);
+  const o = reroute(g, left, { tracks: [first.coords.slice(0, i + 1)] });
+  assert.deepEqual(o.map(r => r.kind), ['direct', 'less', 'more']);
+  for (const r of o) {
+    assert.ok(dist(r.coords[0], here) < 1 && dist(r.coords.at(-1), home) < 1, '지금 위치에서 출발점까지');
+    assert.ok(Math.abs(length(r.coords) - r.length) < 2);
+  }
+  const [direct, less, more] = o;
+  assert.ok(direct.length < less.length);
+  assert.ok(Math.abs(less.length - (left - 1000)) <= 260, less.length); assert.ok(Math.abs(more.length - (left + 1000)) <= 450, more.length);
+  assert.ok(less.again < 0.2 && more.again < 0.2, `${less.again} ${more.again}`);
+  // 코스를 벗어났으면 남은 거리를 유지하는 길도 권한다
+  const keep = reroute(g, left, { off: true }).find(r => r.kind === 'keep');
+  assert.ok(Math.abs(keep.length - left) <= 350, keep.length);
+  // 출발점에 서 있어도 멈추지 않는다
+  assert.ok(reroute(buildGraph(els, home, [home]), 3000).every(r => r.kind !== 'direct'));
 });

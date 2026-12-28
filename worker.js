@@ -1,4 +1,4 @@
-import { buildGraph, overpassQuery, recommend, dist } from './router.js';
+import { buildGraph, overpassQuery, recommend, reroute, searchRadius, dist } from './router.js';
 
 const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 let cache = null; // 같은 곳에서 다시 찾을 때 지도 데이터를 새로 받지 않는다
@@ -22,7 +22,24 @@ async function load(start, km) {
   throw last;
 }
 
-onmessage = async ({ data: { id, start, km, seed, trails, calm } }) => {
+// 달리는 중에 코스 바꾸기. 추천받을 때 받아 둔 길 데이터가 있으면 인터넷 없이도 된다
+async function change({ id, here, home, left, off, tracks, trails, calm }) {
+  const covers = cache && Math.max(dist(cache.start, here), dist(cache.start, home)) < searchRadius(cache.km) * 0.9;
+  let elements;
+  if (covers) elements = cache.elements;
+  else {
+    const apart = dist(here, home), middle = [(here[0] + home[0]) / 2, (here[1] + home[1]) / 2];
+    try { elements = await load(middle, Math.max(3, left / 1000 + 1, apart / 500)); } catch (e) { console.error(e); return postMessage({ id, change: true, error: 'network' }); }
+  }
+  try {
+    const g = buildGraph(elements, here, [home]);
+    postMessage({ id, change: true, options: g && g.startGap < 200 ? reroute(g, left, { trails, calm, tracks, off }) : [] });
+  } catch (e) { console.error(e); postMessage({ id, change: true, options: [] }); }
+}
+
+onmessage = async ({ data }) => {
+  if (data.change) return change(data);
+  const { id, start, km, seed, trails, calm } = data;
   const send = m => postMessage({ id, ...m });
   try {
     send({ step: 'load' });

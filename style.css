@@ -49,7 +49,7 @@ li i{height:12px;border-radius:3px;background:var(--track)}
 .alert #liveMsg{color:#fff;background:var(--track);border-radius:12px;padding:10px 14px;font-weight:700}
 .big b{font-size:72px;line-height:1.1;font-weight:800;letter-spacing:-.02em}.big span{font-size:22px;font-weight:600;margin-left:6px}
 dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0 14px}dt{font-size:14px;color:var(--soft)}dd{margin:0;font-size:24px;font-weight:700}
-#live .row .main{flex:2}#voice{flex:1;border:1px solid var(--line);border-radius:12px;background:#fff;font-weight:600}
+#live .row .main{flex:1.6}#live .row{gap:8px}#voice,#change{flex:1.2;padding:0 2px;font-size:15px;border:1px solid var(--line);border-radius:12px;background:#fff;font-weight:600}
 @media(min-width:800px){#live{width:380px;padding:24px}.dock{margin:0 -24px;padding-inline:24px;bottom:-24px}}
 .zebra svg,.key svg{display:block;border-radius:5px;background:#1f5fbf}
 .zebra svg{width:22px;height:22px;border:2px solid #fff;box-shadow:0 1px 3px #0006}
@@ -65,3 +65,8 @@ em{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:10px;backg
 #nav svg{width:48px;height:48px;fill:none;stroke:#d6ff3f;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 #nav b{display:block;font-size:28px;line-height:1.1;font-variant-numeric:tabular-nums}#nav span span{font-size:16px;font-weight:600}
 @media(min-width:800px){#nav{left:392px}}
+#options button{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:60px;margin-top:8px;padding:0 16px;border:2px solid var(--line);border-radius:12px;background:#fff;text-align:left}
+#options b{font-size:18px}#options span{font-size:15px;color:var(--soft)}
+#keepOld{width:100%;min-height:48px;margin-top:8px;border:0;background:none;font-weight:600}
+/* 코스를 고르는 동안에는 선택지가 한 화면에 들어오도록 나머지를 숨긴다 */
+#live:has(#choices:not([hidden])) :is(#liveMsg,dl){display:none}

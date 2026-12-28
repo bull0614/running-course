@@ -84,6 +84,7 @@ function find() {
   worker.postMessage({ id: job, start, km: +$('km').value, seed, trails: $('trails').checked, calm: $('calm').checked });
 }
 worker.onmessage = ({ data: m }) => {
+  if (m.change) return showChoices(m);
   if (m.id !== job) return;
   if (m.step) {
     $('status').textContent = m.step === 'load' ? '주변 길을 불러오고 있어요. 긴 거리는 조금 더 걸려요.' : `코스를 만들고 있어요. ${Math.round(m.progress * 100)}%`;
@@ -120,14 +121,14 @@ function render() {
   routes.forEach((r, i) => { if (i !== chosen) L.polyline(r.coords, { color: '#6a6260', weight: 4, opacity: .45, interactive: false }).addTo(layer); });
   draw(routes[chosen].coords, routes[chosen].length, routes[chosen].marks);
 }
-function draw(coords, length, marks = []) {
+function draw(coords, length, marks = [], done = 0) {
   L.polyline(coords, { color: '#fff', weight: 9, interactive: false }).addTo(layer);
   const line = L.polyline(coords, { color: '#c43e25', weight: 5, interactive: false }).addTo(layer);
   for (const p of marks) L.marker(p, { icon: icon('zebra', 22, ZEBRA), interactive: false, zIndexOffset: -500 }).addTo(layer);
   // 1km마다 숫자를 찍어 방향과 진행 정도를 알려 준다
-  for (let i = 1, run = 0, km = 1; i < coords.length; i++) {
+  for (let i = 1, run = done, km = Math.floor(done / 1000) + 1; i < coords.length; i++) {
     const a = coords[i - 1], b = coords[i], d = dist(a, b);
-    for (; run + d >= km * 1000 && km * 1000 < length - 200; km++) {
+    for (; run + d >= km * 1000 && km * 1000 < done + length - 200; km++) {
       const t = (km * 1000 - run) / d;
       L.marker([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], { icon: icon('mark', 22, km), interactive: false }).addTo(layer);
     }
@@ -271,8 +272,7 @@ function enter(r) {
   run = r; follow = true; notice = ''; lastFix = Date.now();
   document.querySelector('main').hidden = true; $('resume').hidden = true; $('live').hidden = false;
   if (pin) pin.setOpacity(0);
-  layer.clearLayers(); draw(run.course, run.length, run.marks);
-  trail = L.polyline(run.tracks, { color: '#1a73e8', weight: 5, interactive: false }).addTo(layer);
+  drawRun(); closeChoices();
   if (me) map.setView(me, 17);
   ticker = setInterval(tick, 1000);
   if (native) {
@@ -291,6 +291,39 @@ $('run').onclick = () => {
   // 아이폰은 버튼을 누른 순간 한 번 말해야 이후 음성이 나온다
   say(`${(run.length / 1000).toFixed(1)}킬로미터 달리기를 시작합니다.`);
 };
+function drawRun() {
+  layer.clearLayers(); draw(run.course, run.length, run.marks, run.base);
+  trail = L.polyline(run.tracks, { color: '#1a73e8', weight: 5, interactive: false }).addTo(layer);
+}
+
+// ---- 달리는 중에 코스 바꾸기 ----
+const CHANGE = { direct: '바로 돌아가기', keep: '여기서 다시 짜기', less: '1km 줄이기', more: '1km 늘리기' };
+let asking = 0, choices = [];
+$('change').onclick = () => {
+  $('choices').hidden = false; $('controls').hidden = true;
+  $('options').innerHTML = ''; choices = [];
+  if (!run.tracks.at(-1).length || !me) { $('chooseMsg').textContent = '아직 GPS 위치를 찾고 있어요. 잠시 뒤 다시 눌러 주세요.'; return; }
+  $('chooseMsg').textContent = '지금 위치에서 갈 수 있는 길을 찾고 있어요.';
+  worker.postMessage({ change: true, id: ++asking, here: me, home: run.course.at(-1), left: run.left, off: run.off || !run.joined, tracks: run.tracks, trails: $('trails').checked, calm: $('calm').checked });
+};
+function closeChoices() { asking++; $('choices').hidden = true; $('controls').hidden = false; }
+$('keepOld').onclick = closeChoices;
+function showChoices(m) {
+  if (!run || m.id !== asking) return;
+  choices = m.options || [];
+  $('chooseMsg').textContent = m.error ? '길 데이터를 받지 못했어요. 인터넷 연결을 확인해 주세요.' : choices.length ? `남은 거리 ${short(run.left)}. 바꿀 코스를 고르세요.` : '여기서는 바꿀 만한 길을 찾지 못했어요.';
+  $('options').innerHTML = choices.map((c, i) => `<button type="button" data-i="${i}"><b>${CHANGE[c.kind]}</b><span>남은 ${(c.length / 1000).toFixed(1)}km, 총 ${((run.dist + c.length) / 1000).toFixed(1)}km</span></button>`).join('');
+}
+$('options').onclick = e => {
+  const c = choices[e.target.closest('button')?.dataset.i];
+  if (!c) return;
+  run.change({ ...c, coords: c.coords, marks: c.marks, forks: c.forks });
+  notice = ''; follow = true;
+  const side = run.startSide;
+  say(`코스를 바꿨어요. 도착까지 ${meters(run.length)}입니다. ${side === '뒤' ? '뒤로 돌아서 가세요.' : side === '앞' ? '앞으로 계속 가세요.' : side ? side + '으로 가세요.' : ''}`);
+  closeChoices(); drawRun(); keepRun(); tick();
+};
+
 // ---- 길 안내 ----
 const TURN = { left: '좌회전', right: '우회전', 'slight-left': '왼쪽 길', 'slight-right': '오른쪽 길', uturn: '되돌아가기' };
 const ORDER = { left: '좌회전하세요', right: '우회전하세요', 'slight-left': '왼쪽 길로 가세요', 'slight-right': '오른쪽 길로 가세요', uturn: '왔던 길로 되돌아가세요' };
@@ -326,7 +359,7 @@ function onMove({ accuracy }, at = Date.now()) {
       say(`${Math.round(run.zebra / 10) * 10}미터 앞에 횡단보도가 ${run.group > 1 ? run.group + '개 이어져요' : '있어요'}.`);
       navigator.vibrate?.(200);
     }
-    if (e === 'start') { const t = run.nextTurn; say(`${run.startHeading}쪽으로 출발하세요. ${t && t.away > 60 ? meters(t.away) + ' 직진입니다.' : ''}`); }
+    if (e === 'start' && !run.base) { const t = run.nextTurn; say(`${run.startHeading}쪽으로 출발하세요. ${t && t.away > 60 ? meters(t.away) + ' 직진입니다.' : ''}`); }
     if (e === 'soon' || e === 'turn') sayTurn(e);
     if (e === 'off') { const side = run.courseSide; say(`코스를 벗어났어요. 코스는 ${side ? side + ' ' : ''}${meters(run.away)} 거리에 있어요.`); navigator.vibrate?.([300, 150, 300]); }
     if (e === 'back') say('코스로 돌아왔어요.');

@@ -152,3 +152,21 @@ test('표시 형식', () => {
   assert.equal(new Date(weekStart(new Date(2026, 11, 27, 9))).getDate(), 21);
   assert.match(gpx('x', [course]), /<trkpt lat="37.550000"/);
 });
+
+test('달리는 중에 코스를 바꿔도 거리와 시간이 이어지고, 새 코스로 안내하고 완주한다', () => {
+  let run = new Run([at(0, 0), at(3000, 0)], 0, {}), t = 0;
+  for (let x = 0; x <= 1200; x += 3) run.add(at(x, 0), 10, t += 1000);
+  const before = run.dist, splits = run.splits.length;
+  // 왔던 길로 600m 되돌아가다 왼쪽(남쪽)으로 꺾는다
+  const coords = [at(1200, 0), at(900, 0), at(600, 0), at(600, -400)];
+  run.change({ coords, marks: [at(900, 0)], forks: [coords[2]] });
+  assert.equal(run.dist, before); assert.equal(run.splits.length, splits); assert.equal(run.startSide, '뒤');
+  assert.ok(Math.abs(run.left - 1000) < 5); assert.ok(!run.finished);
+  // 앱이 꺼졌다 켜져도 바꾼 코스가 남는다
+  const kept = JSON.parse(JSON.stringify(run.save(t))); run = new Run(kept.course, t, kept); run.resume?.(t);
+  const ev = [];
+  for (let x = 1200; x > 600; x -= 3) ev.push(...run.add(at(x, 0), 10, t += 1000));
+  for (let y = 0; y >= -400; y -= 3) ev.push(...run.add(at(600, y), 10, t += 1000));
+  assert.deepEqual(ev.filter(e => e !== 'km'), ['start', 'zebra', 'soon', 'turn', 'finish']);
+  assert.ok(Math.abs(run.dist - 2200) < 30, run.dist);
+});

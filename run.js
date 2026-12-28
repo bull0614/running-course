@@ -57,15 +57,30 @@ export function findTurns(course, cum, forks) {
 
 export class Run {
   constructor(course, now, saved) {
+    Object.assign(this, { began: now, dist: 0, active: 0, since: now, tracks: [[]], splits: [], progress: 0,
+      marks: [], forks: null, joined: false, off: false, away: 0, strays: 0, finished: false, base: 0 }, saved); // base: 지금 코스를 시작했을 때까지 달린 거리
+    this.follows(course);
+    this.last = null; // 마지막으로 인정한 위치 {p, t}
+  }
+  follows(course) {
     this.course = course; // [[lat, lon], ...]
     this.cum = [0];
     for (let i = 1; i < course.length; i++) this.cum.push(this.cum[i - 1] + dist(course[i - 1], course[i]));
-    Object.assign(this, { began: now, dist: 0, active: 0, since: now, tracks: [[]], splits: [], progress: 0,
-      marks: [], forks: null, joined: false, off: false, away: 0, strays: 0, finished: false }, saved);
     this.zebras = this.locate(this.marks); this.warned = 0;
     this.turns = findTurns(course, this.cum, this.forks); this.told = 0; // told: 미리 안내한 회전 수
     this.turning = 0; this.offAt = 0; this.along = null; // turning: 바로 앞에서 안내한 회전 수
-    this.last = null; // 마지막으로 인정한 위치 {p, t}
+  }
+  // 달리는 중에 남은 코스를 바꾼다. 달린 거리와 시간은 그대로 이어진다
+  change({ coords, marks, forks }) {
+    Object.assign(this, { marks, forks, base: this.dist, progress: 0, joined: false, off: false, away: 0, strays: 0, finished: false });
+    this.follows(coords);
+  }
+  // 새 코스가 달리던 방향의 어느 쪽으로 시작하는지
+  get startSide() {
+    const t = this.tracks.at(-1), here = t.at(-1), from = here && t.findLast(p => dist(p, here) >= 10), i = this.cum.findIndex(s => s >= 30);
+    if (!from) return null;
+    const a = turned(heading(from, here), heading(this.course[0], this.course[i < 0 ? this.course.length - 1 : i])), side = Math.abs(a);
+    return side < 45 ? '앞' : side > 135 ? '뒤' : a < 0 ? '왼쪽' : '오른쪽';
   }
   // 다음에 꺾을 곳과 남은 거리
   get nextTurn() {
@@ -190,13 +205,13 @@ export class Run {
         events.unshift('zebra'); // 안전 안내를 기록 안내보다 먼저 말한다
       }
     }
-    if (!this.finished && this.left < 30 && this.dist > this.length * 0.8) { this.finished = true; events.push('finish'); }
+    if (!this.finished && this.left < 30 && this.dist - this.base > this.length * 0.8) { this.finished = true; events.push('finish'); }
   }
 
   // 앱이 닫혀도 이어 달릴 수 있게 저장하는 상태. 이어 할 때는 일시정지 상태다.
   save(now) {
-    const { course, marks, forks, began, dist, tracks, splits, progress, joined, finished } = this;
-    return { course, marks, forks, began, dist, tracks, splits, progress, joined, finished, active: this.elapsed(now), since: null };
+    const { course, marks, forks, base, began, dist, tracks, splits, progress, joined, finished } = this;
+    return { course, marks, forks, base, began, dist, tracks, splits, progress, joined, finished, active: this.elapsed(now), since: null };
   }
   static restore(s) { return new Run(s.course, s.began, s); }
 }

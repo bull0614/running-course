@@ -80,7 +80,8 @@ export function overpassQuery([lat, lon], km) {
 export const searchRadius = km => km * 300 + 300;
 
 // OSM 데이터 → 교차로를 꼭짓점으로 하는 그래프
-export function buildGraph(elements, start) {
+// also: 출발점 말고도 꼭 지나갈 수 있어야 하는 지점들 (예: 돌아갈 곳)
+export function buildGraph(elements, start, also = []) {
   const pos = new Map(), ways = [], crossings = new Set();
   for (const e of elements) {
     if (e.type === 'node') {
@@ -112,13 +113,18 @@ export function buildGraph(elements, start) {
   for (const id of uses.keys()) { const r = find(id); size.set(r, (size.get(r) || 0) + 1); }
   let main, most = 0;
   for (const [r, n] of size) if (n > most) { most = n; main = r; }
-  let startId, startGap = Infinity;
-  for (const id of uses.keys()) if (find(id) === main) {
-    const d = dist(start, pos.get(id));
-    if (d < startGap) { startGap = d; startId = id; }
-  }
+  const snap = p => {
+    let best, gap = Infinity;
+    for (const id of uses.keys()) if (find(id) === main) {
+      const d = dist(p, pos.get(id));
+      if (d < gap) { gap = d; best = id; }
+    }
+    return [best, gap];
+  };
+  const [startId, startGap] = snap(start);
   if (startId === undefined) return null;
-  uses.set(startId, 2);
+  const alsoIds = also.map(p => snap(p)[0]);
+  for (const id of [startId, ...alsoIds]) uses.set(id, 2);
 
   // 큰길 위의 점. 표시가 없어도 여기를 가로지르면 멈춰야 할 수 있다
   const big = new Set();
@@ -149,7 +155,7 @@ export function buildGraph(elements, start) {
       geo = [id]; len = 0;
     }
   }
-  return { points, adj, edges, pos, crossings, big, start: vertex(startId), startGap };
+  return { points, adj, edges, pos, crossings, big, start: vertex(startId), startGap, also: alsoIds.map(vertex) };
 }
 
 class Heap {
@@ -329,16 +335,21 @@ function repeatLap(r, laps) {
     repeat: r.repeat + 0.15 * (laps - 1) }; // 여러 바퀴는 지루하므로 약간의 벌점만 준다
 }
 
-export function recommend(g, km, { seed = 0, count = 3, trails = false, calm = false, onProgress = () => {} } = {}) {
-  // 산책로 우선: 조금 돌아가더라도 산책로를 타도록 산책로는 가깝게, 차도 옆은 멀게 느끼게 한다
+// 취향에 맞춰 길의 비용을 매기는 함수를 만든다. strong이 false면 평소 비용
+function tuner(g, trails, calm) {
   g.onTrail = new Set();
   for (const E of g.edges) if (E.trail) g.onTrail.add(E.a).add(E.b);
-  const feel = strong => {
+  return strong => {
     for (const E of g.edges) E.cost = E.len * (!(strong && trails) ? E.rate : E.trail ? 0.35 : E.kind === 'path' ? Math.max(1, E.rate) : E.rate * 1.3)
       // 한 번 건너느니 200m 돌아가는 쪽을 고른다. 횡단보도를 피하려고 큰길을 따라 달리지는 않게 한다
       + (strong && calm ? E.stops * 200 + (E.kind === 'busy' ? E.len * 2 : 0) : 0);
     g.floor = strong && trails ? 0.349 : 0.699; // 가장 싼 길의 비용보다 작아야 길찾기가 정확하다
   };
+}
+
+export function recommend(g, km, { seed = 0, count = 3, trails = false, calm = false, onProgress = () => {} } = {}) {
+  // 산책로 우선: 조금 돌아가더라도 산책로를 타도록 산책로는 가깝게, 차도 옆은 멀게 느끼게 한다
+  const feel = tuner(g, trails, calm);
   const rank = r => score(r, km * 1000, trails, calm);
   const target = km * 1000, DIRS = 24, found = [];
   // 산책로 우선일 때는 평소 방식으로 찾은 코스 중에도 산책로가 많은 것이 있으므로 함께 견준다
@@ -380,4 +391,69 @@ export function recommend(g, km, { seed = 0, count = 3, trails = false, calm = f
   }
   if (picks.length < count && back && !picks.includes(back)) picks.push(back);
   return picks.map(({ seen, once, ...r }) => r);
+}
+
+// 이미 달린 길에 해당하는 도로 조각들
+function coveredBy(g, tracks) {
+  const NEAR = 15, k = Math.cos(g.points[g.start][0] * RAD), grid = new Set(), used = new Set();
+  const cell = ([lat, lon]) => [Math.round(lon * k * 111195 / NEAR), Math.round(lat * 111195 / NEAR)];
+  for (const t of tracks) t.forEach((p, i) => {
+    const q = t[i - 1] || p, n = Math.ceil(dist(p, q) / 10) || 1;
+    for (let j = 1; j <= n; j++) grid.add(cell([q[0] + (p[0] - q[0]) * j / n, q[1] + (p[1] - q[1]) * j / n]).join());
+  });
+  const near = p => { const [x, y] = cell(p); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (grid.has((x + i) + ',' + (y + j))) return true; return false; };
+  g.edges.forEach((E, e) => {
+    const c = E.geo.map(id => g.pos.get(id)), mid = c.slice(1).map((p, i) => [(p[0] + c[i][0]) / 2, (p[1] + c[i][1]) / 2]);
+    if ([...c, ...mid].every(near)) used.add(e);
+  });
+  return used;
+}
+
+// 달리는 중에 남은 코스를 다시 짠다. g는 지금 위치에서 시작하고 g.also[0]이 돌아갈 곳이다.
+// left: 남은 거리(m), off: 코스를 벗어난 상태인지
+export function reroute(g, left, { trails = false, calm = false, tracks = [], off = false } = {}) {
+  const home = g.also[0], feel = tuner(g, trails, calm), past = coveredBy(g, tracks), options = [];
+  const strip = (r, kind) => { const { seen, once, ...rest } = r; options.push({ ...rest, kind }); };
+
+  for (const E of g.edges) E.cost = E.len * (E.rate > 4 ? 3 : E.kind === 'busy' ? 1.3 : 1) + E.stops * 30;
+  g.floor = 0.999;
+  const path = home === g.start ? null : trace(g, search(g, g.start, home).via, g.start, home);
+  const direct = path?.length ? describe(g, path, 'direct') : null, min = direct ? direct.length : 0;
+  if (direct && min > 50 && (off || min < left - 200)) strip(direct, 'direct');
+
+  // 경유지 하나를 거쳐 돌아가는 길을 여러 방향으로 만들어 원하는 거리에 맞춘다
+  const make = target => {
+    let best = null;
+    const rank = r => score(r, target, trails, calm) + 0.8 * r.again;
+    for (const strong of trails || calm ? [false, true] : [false]) {
+      feel(strong);
+      for (let d = 0; d < 12; d++) {
+        let radius = Math.max(100, (target - min) / 2.6 + min * 0.3);
+        for (let i = 0; i < 6; i++) {
+          const stop = nearest(g, move(g.points[g.start], d * Math.PI / 6, radius), strong && trails ? 2.5 : 1), used = new Set(past), out = [];
+          let at = g.start, ok = true;
+          for (const to of [stop, home]) {
+            if (to === at) continue;
+            const leg = trace(g, search(g, at, to, used).via, at, to);
+            if (!leg) { ok = false; break; }
+            for (const e of leg) { used.add(e); if (out.at(-1) === e) out.pop(); else out.push(e); }
+            at = to;
+          }
+          if (!ok || !out.length) { radius *= 1.3; continue; }
+          const r = describe(g, out, 'change');
+          r.again = out.reduce((s, e) => s + (past.has(e) ? g.edges[e].len : 0), 0) / r.length;
+          if (!best || rank(r) < rank(best)) best = r;
+          const ratio = target / r.length;
+          if (Math.abs(ratio - 1) < 0.03) break;
+          radius *= Math.max(0.6, Math.min(1.6, ratio));
+        }
+      }
+    }
+    return best && Math.abs(best.length - target) <= Math.max(200, target * 0.1) ? best : null;
+  };
+  const add = (target, kind) => { if (target > Math.max(300, min * 1.1)) { const r = make(target); if (r) strip(r, kind); } };
+  if (off) add(left, 'keep');
+  add(left - 1000, 'less');
+  add(left + 1000, 'more');
+  return options;
 }

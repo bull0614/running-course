@@ -47,7 +47,8 @@
   <p id="liveMsg" role="status"></p>
   <div class="big"><b id="lDist">0.00</b><span>km</span></div>
   <dl><div><dt>시간</dt><dd id="lTime">0:00</dd></div><div><dt>평균 페이스</dt><dd id="lPace">-</dd></div><div><dt>남은 거리</dt><dd id="lLeft">-</dd></div></dl>
-  <div class="row"><button type="button" id="voice" aria-pressed="true">음성 켜짐</button><button type="button" id="pause" class="main">일시정지</button><button type="button" id="end" class="main dark" hidden>끝내기</button></div>
+  <div class="row" id="controls"><button type="button" id="voice" aria-pressed="true">음성 켜짐</button><button type="button" id="change">코스 바꾸기</button><button type="button" id="pause" class="main">일시정지</button><button type="button" id="end" class="main dark" hidden>끝내기</button></div>
+  <div id="choices" hidden><p id="chooseMsg" role="status"></p><div id="options"></div><button type="button" id="keepOld">지금 코스 그대로</button></div>
 </section>
 <script src="vendor/leaflet.js"></script>
 <script type="module" src="app.js"></script>
