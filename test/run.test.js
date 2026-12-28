@@ -59,6 +59,38 @@ test('쉬는 동안의 시간과 이동은 빼고, 저장 후 이어 달린다',
   assert.ok(Math.abs(run.dist - d - 150) < 25); assert.equal(run.tracks.length, 2);
   assert.ok(run.elapsed(t + 100000) - e === 10000);
 });
+test('횡단보도: 60m 전에 한 번, 이어진 것은 묶어서 알린다', () => {
+  // 300m에 하나, 700·740·790m에 이어서 셋, 바로 옆 길(코스 밖)에 하나
+  const path = [0, 100, 200, 300, 400, 500, 600, 700, 740, 790, 900, 1100, 1500, 2000].map(s => at(...point(s))).concat([at(0, 0)]).slice(0, -1);
+  const marks = [300, 700, 740, 790].map(s => at(...point(s))).concat([at(150, 15)]);
+  let r = 5; const rnd = () => (r = r * 16807 % 2147483647) / 2147483647 - .5;
+  const run = new Run(path, 0, { marks }), said = [];
+  for (let s = 0, t = 0; s <= 1400; s += 3, t += 1000) {
+    const [x, y] = point(s);
+    for (const e of run.add(at(x + rnd() * 6, y + rnd() * 6), 10, t)) if (e === 'zebra') said.push([s, run.group, run.zebra]);
+  }
+  assert.deepEqual(said.map(a => a[1]), [1, 3], JSON.stringify(said));
+  assert.ok(Math.abs(said[0][0] - 240) < 12 && Math.abs(said[1][0] - 640) < 12);
+  assert.ok(said.every(a => a[2] > 45 && a[2] <= 60));
+});
+test('횡단보도: 왕복은 갈 때와 올 때 모두, 이탈 중에는 알리지 않는다', () => {
+  const path = [0, 200, 400, 200, 0].map(x => at(x, 0)), run = new Run(path, 0, { marks: [at(200, 0)] });
+  assert.deepEqual(run.zebras.map(Math.round), [200, 600]);
+  let n = 0, t = 0;
+  for (let s = 0; s <= 800; s += 3) n += run.add(at(s < 400 ? s : 800 - s, 0), 10, t += 1000).filter(e => e === 'zebra').length;
+  assert.equal(n, 2);
+  // 반환점 앞에서 조금 일찍 돌아서도 진행 지점이 실제와 맞는다
+  const back = new Run(path, 0, {}); let r = 5; const rnd = () => (r = r * 16807 % 2147483647) / 2147483647 - .5; t = 0;
+  for (let s = 0; s <= 780; s += 3) {
+    back.add(at(Math.min(390, s < 390 ? s : 780 - s) + rnd() * 6, rnd() * 10), 10, t += 1000);
+    const truth = s < 390 ? s : s + 20;
+    assert.ok(Math.abs(back.progress - truth) < 30, `${s}m: ${back.progress}`);
+  }
+  const away = new Run(path, 0, { marks: [at(200, 0)] }); t = 0; n = 0;
+  for (let x = 0; x <= 100; x += 3) away.add(at(x, 0), 10, t += 1000);
+  for (let i = 0; i <= 60; i++) n += away.add(at(100 + i * 2, 50 + i * 2), 10, t += 1000).filter(e => e === 'zebra').length;
+  assert.equal(n, 0);
+});
 test('표시 형식', () => {
   assert.equal(clock(65000), '1:05'); assert.equal(clock(3725000), '1:02:05');
   assert.equal(pace(1800000, 5000), '6:00'); assert.equal(pace(1000, 10), '-');

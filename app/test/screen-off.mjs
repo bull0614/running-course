@@ -47,7 +47,7 @@ try {
 
   // 3km 직선 코스를 '이어서 달리기'로 불러온다
   const course = Array.from({ length: 31 }, (_, i) => at(i * 100));
-  await js(`localStorage.setItem('running', ${JSON.stringify(JSON.stringify({ course, began: Date.now(), dist: 0, tracks: [[]], splits: [], progress: 0, joined: false, finished: false, active: 0, since: null }))}); setTimeout(() => location.reload(), 100); 1`);
+  await js(`localStorage.setItem('running', ${JSON.stringify(JSON.stringify({ course, marks: [at(600)], began: Date.now(), dist: 0, tracks: [[]], splits: [], progress: 0, joined: false, finished: false, active: 0, since: null }))}); setTimeout(() => location.reload(), 100); 1`);
   await sleep(4000); js = await connect();
   // 새로고침 직전에 덮어쓰지 않았는지 확인하고 시작한다
   await js(`document.querySelector('#resumeGo').click(); document.querySelector('#pause').click()`);
@@ -74,6 +74,9 @@ try {
   console.log(`화면 끈 상태 결과: 실제 ${m.toFixed(0)}m, 기록 ${got}m, 1km 기록 ${km}`);
   console.log(adb('shell', 'dumpsys', 'notification', '--noredact').match(/android\.title=String \(달리기[^)]*\)/)?.[0] || '알림 없음');
   if (Math.abs(got - m) > m * 0.06) throw new Error('화면이 꺼진 동안 기록이 빠졌습니다');
+  const said = [...adb('logcat', '-d').matchAll(/methodName: speak, methodData: \{"text":"([^"]*)"/g)].map(m => m[1]);
+  console.log('음성:', said.join(' / '));
+  if (said.filter(t => t.includes('앞에 횡단보도')).length !== 1) throw new Error('횡단보도 음성 안내가 한 번 나와야 합니다');
   if (km.length !== 1) throw new Error('1km 기록이 없습니다');
 
   adb('shell', 'input', 'keyevent', '224'); adb('shell', 'wm', 'dismiss-keyguard');

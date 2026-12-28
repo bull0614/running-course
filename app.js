@@ -293,6 +293,10 @@ function onMove({ accuracy }, at = Date.now()) {
       const n = run.splits.length, t = run.splits[n - 1];
       say(`${n}킬로미터. 이번 1킬로미터는 ${spoken(t - (run.splits[n - 2] || 0))}, 전체 시간은 ${spoken(t)}입니다.`);
     }
+    if (e === 'zebra') {
+      say(`${Math.round(run.zebra / 10) * 10}미터 앞에 횡단보도가 ${run.group > 1 ? run.group + '개 이어져요' : '있어요'}.`);
+      navigator.vibrate?.(200);
+    }
     if (e === 'off') { say('코스를 벗어났어요. 지도를 확인하세요.'); navigator.vibrate?.([300, 150, 300]); }
     if (e === 'back') say('코스로 돌아왔어요.');
     if (e === 'finish') { notice = '코스를 완주했어요. 일시정지를 누르면 기록을 저장할 수 있어요.'; say('코스를 완주했어요. 수고하셨습니다.'); navigator.vibrate?.(600); }
@@ -310,7 +314,7 @@ function tick() {
   $('pause').textContent = run.paused ? '계속 달리기' : '일시정지'; $('end').hidden = !run.paused; $('voice').hidden = run.paused;
   const lost = !run.paused && now - lastFix > 20000;
   $('live').classList.toggle('alert', run.off || lost || denied);
-  const m = denied ? '위치 권한이 꺼져 있어 기록할 수 없어요. 여기를 눌러 허용해 주세요.' : lost ? 'GPS 신호를 기다리고 있어요.' : run.off ? `코스에서 약 ${Math.round(run.away)}m 벗어났어요.` : notice ||
+  const m = denied ? '위치 권한이 꺼져 있어 기록할 수 없어요. 여기를 눌러 허용해 주세요.' : lost ? 'GPS 신호를 기다리고 있어요.' : run.off ? `코스에서 약 ${Math.round(run.away)}m 벗어났어요.` : run.zebra !== null && !run.paused ? `약 ${Math.max(10, Math.round(run.zebra / 10) * 10)}m 앞에 횡단보도가 있어요.` : notice ||
     (run.paused ? '잠시 멈췄어요.' : !run.joined && run.away > 60 ? `코스까지 약 ${Math.round(run.away)}m 남았어요. 빨간 선으로 이동하세요.` : native ? '화면을 꺼도 계속 기록해요.' : '화면을 켜 둔 채로 달려 주세요. 화면이 꺼지면 기록이 멈춰요.');
   if ($('liveMsg').textContent !== m) $('liveMsg').textContent = m;
 }
