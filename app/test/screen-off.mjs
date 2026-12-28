@@ -35,7 +35,7 @@ try {
   fix(0);
   adb('shell', 'am', 'start', '-n', APP + '/.MainActivity');
   let js = await connect();
-  await sleep(4000); fix(0); await sleep(3000);
+  for (let i = 0; i < 40 && await js(`document.querySelector('#go').disabled`); i++) { fix(0); await sleep(1500); }
   console.log('위치:', await js(`document.querySelector('#where').textContent`));
   // 참고용: 앱 안에서 실제 서버로 코스 추천 (서버가 붐빌 수 있어 실패해도 시험은 계속)
   await js(`document.querySelector('#go').click()`);
