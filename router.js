@@ -120,6 +120,9 @@ export function buildGraph(elements, start) {
   if (startId === undefined) return null;
   uses.set(startId, 2);
 
+  // 큰길 위의 점. 표시가 없어도 여기를 가로지르면 멈춰야 할 수 있다
+  const big = new Set();
+  for (const w of ways) if (w.c.kind === 'busy') for (const id of w.nodes) big.add(id);
   const beside = roadside(ways, pos);
   const index = new Map(), points = [], adj = [], edges = [];
   const vertex = id => {
@@ -138,14 +141,15 @@ export function buildGraph(elements, start) {
       if (len > 0) {
         // 산책로: 차도에서 떨어진 보행로 (공원, 강변, 숲길 등)
         const trail = w.c.kind === 'path' && !w.steps && !beside(geo);
-        edges.push({ a, b, len, rate: w.c.cost, cost: len * w.c.cost, kind: w.c.kind, trail, geo });
+        edges.push({ a, b, len, rate: w.c.cost, cost: len * w.c.cost, kind: w.c.kind, trail, geo,
+          stops: geo.reduce((n, id, i) => n + (crossings.has(id) || (w.c.kind !== 'busy' && big.has(id)) ? (i === 0 || i === geo.length - 1 ? 0.5 : 1) : 0), 0) });
         adj[a].push(e);
         if (a !== b) adj[b].push(e);
       }
       geo = [id]; len = 0;
     }
   }
-  return { points, adj, edges, pos, crossings, start: vertex(startId), startGap };
+  return { points, adj, edges, pos, crossings, big, start: vertex(startId), startGap };
 }
 
 class Heap {
@@ -231,13 +235,14 @@ function loopOnce(g, bearing, radius, pull) {
 
 function toCoords(g, path) {
   let v = g.start;
-  const ids = [];
+  const ids = [], roads = []; // roads[i]: i번째 점에서 다음 점까지가 큰길인지
   for (const e of path) {
     const E = g.edges[e], fwd = E.a === v, geo = fwd ? E.geo : [...E.geo].reverse();
     ids.push(...(ids.length ? geo.slice(1) : geo));
+    for (let i = 1; i < geo.length; i++) roads.push(E.kind === 'busy');
     v = fwd ? E.b : E.a;
   }
-  return ids;
+  return [ids, roads];
 }
 function findCrossings(g, ids) {
   const spots = [];
@@ -247,8 +252,18 @@ function findCrossings(g, ids) {
   }
   return spots;
 }
+// 횡단보도 표시 없이 큰길을 가로지르는 곳의 수
+function countUnmarked(g, ids, roads, marks) {
+  const spots = [];
+  for (let i = 1; i < ids.length - 1; i++) {
+    if (!g.big.has(ids[i]) || roads[i - 1] || roads[i]) continue;
+    const p = g.pos.get(ids[i]);
+    if (![...marks, ...spots].some(q => dist(p, q) < 30)) spots.push(p);
+  }
+  return spots.length;
+}
 function describe(g, path, shape) {
-  const ids = toCoords(g, path), seen = new Set(), kinds = { path: 0, quiet: 0, busy: 0 };
+  const [ids, roads] = toCoords(g, path), seen = new Set(), kinds = { path: 0, quiet: 0, busy: 0 };
   let length = 0, repeat = 0, trail = 0;
   for (const e of path) {
     const E = g.edges[e];
@@ -256,11 +271,11 @@ function describe(g, path, shape) {
     if (seen.has(e)) repeat += E.len; else seen.add(e);
   }
   const marks = findCrossings(g, ids);
-  return { shape, length, coords: ids.map(id => g.pos.get(id)), crossings: marks.length, marks,
-    repeat: repeat / length, trail: trail / length, path: kinds.path / length, quiet: kinds.quiet / length, busy: kinds.busy / length, seen };
+  return { shape, length, coords: ids.map(id => g.pos.get(id)), crossings: marks.length, marks, unmarked: countUnmarked(g, ids, roads, marks),
+    repeat: repeat / length, trail: trail / length, path: kinds.path / length, quiet: kinds.quiet / length, busy: kinds.busy / length, seen, once: length - repeat };
 }
-const score = (r, target, trails) => 5 * Math.abs(r.length - target) / target + r.repeat + 0.6 * r.busy
-  - (trails ? 1.8 * r.trail : 0.2 * r.path + 0.3 * r.trail) + 0.03 * r.crossings / (r.length / 1000);
+const score = (r, target, trails, calm) => 5 * Math.abs(r.length - target) / target + r.repeat + (calm ? 2 : 0.6) * r.busy
+  - (trails ? 1.8 * r.trail : 0.2 * r.path + 0.3 * r.trail) + (calm ? 0.6 : 0.03) * (r.crossings + r.unmarked) / (r.length / 1000);
 
 // 순환 코스가 안 나오는 곳(외길, 해안 등)을 위한 왕복 코스. 거리를 정확히 맞춘다.
 function outAndBack(g, target) {
@@ -292,30 +307,44 @@ function outAndBack(g, target) {
   r.coords = [...half1, ...half1.slice(0, -1).reverse()];
   r.length = target; r.repeat = 0.5;
   r.marks = r.marks.filter(p => half1.includes(p)); // 돌아서는 지점 너머는 뺀다
-  r.crossings = r.marks.length * 2;
+  r.crossings = r.marks.length * 2; r.unmarked *= 2;
   return r;
 }
 
-export function recommend(g, km, { seed = 0, count = 3, trails = false, onProgress = () => {} } = {}) {
+// 짧은 한 바퀴를 여러 번 도는 코스
+function repeatLap(r, laps) {
+  const coords = [...r.coords];
+  for (let i = 1; i < laps; i++) coords.push(...r.coords.slice(1));
+  return { ...r, shape: 'laps', laps, coords, length: r.length * laps, crossings: r.crossings * laps, unmarked: r.unmarked * laps,
+    repeat: r.repeat + 0.15 * (laps - 1) }; // 여러 바퀴는 지루하므로 약간의 벌점만 준다
+}
+
+export function recommend(g, km, { seed = 0, count = 3, trails = false, calm = false, onProgress = () => {} } = {}) {
   // 산책로 우선: 조금 돌아가더라도 산책로를 타도록 산책로는 가깝게, 차도 옆은 멀게 느끼게 한다
   g.onTrail = new Set();
   for (const E of g.edges) if (E.trail) g.onTrail.add(E.a).add(E.b);
   const feel = strong => {
-    for (const E of g.edges) E.cost = E.len * (!strong ? E.rate : E.trail ? 0.35 : E.kind === 'path' ? Math.max(1, E.rate) : E.rate * 1.3);
-    g.floor = strong ? 0.349 : 0.699; // 가장 싼 길의 비용보다 작아야 길찾기가 정확하다
+    for (const E of g.edges) E.cost = E.len * (!(strong && trails) ? E.rate : E.trail ? 0.35 : E.kind === 'path' ? Math.max(1, E.rate) : E.rate * 1.3)
+      // 한 번 건너느니 200m 돌아가는 쪽을 고른다. 횡단보도를 피하려고 큰길을 따라 달리지는 않게 한다
+      + (strong && calm ? E.stops * 200 + (E.kind === 'busy' ? E.len * 2 : 0) : 0);
+    g.floor = strong && trails ? 0.349 : 0.699; // 가장 싼 길의 비용보다 작아야 길찾기가 정확하다
   };
-  const rank = r => score(r, km * 1000, trails);
+  const rank = r => score(r, km * 1000, trails, calm);
   const target = km * 1000, DIRS = 24, found = [];
   // 산책로 우선일 때는 평소 방식으로 찾은 코스 중에도 산책로가 많은 것이 있으므로 함께 견준다
-  const passes = trails ? [false, true] : [false];
-  for (const [n, strong] of passes.entries()) for (let d = 0; d < DIRS; d++) {
+  const passes = [[false, 1]];
+  if (trails || calm) passes.push([true, 1]);
+  // 길을 건너지 않고는 거리를 채울 수 없는 곳이 많으므로, 짧은 코스를 여러 바퀴 도는 것도 찾는다
+  if (calm) for (const laps of [2, 3, 4]) if (target / laps >= 800) passes.push([true, laps]);
+  for (const [n, [strong, laps]] of passes.entries()) for (let d = 0; d < DIRS; d += laps > 1 ? 2 : 1) {
+    const goal = target / laps;
     if (d === 0) feel(strong);
     const bearing = (d + (seed * 0.382) % 1) * 2 * Math.PI / DIRS;
-    let radius = target / (2 * Math.PI * 1.25), best = null;
+    let radius = goal / (2 * Math.PI * 1.25), best = null;
     for (let i = 0; i < 8; i++) {
-      const path = loopOnce(g, bearing, radius, strong ? 2.5 : 1);
+      const path = loopOnce(g, bearing, radius, strong && trails ? 2.5 : 1);
       if (!path?.length) { radius *= 1.2; continue; }
-      const r = describe(g, path, 'loop');
+      const one = describe(g, path, 'loop'), r = laps > 1 ? repeatLap(one, laps) : one;
       if (!best || rank(r) < rank(best)) best = r;
       const ratio = target / r.length;
       if (Math.abs(ratio - 1) < 0.02) break;
@@ -326,7 +355,7 @@ export function recommend(g, km, { seed = 0, count = 3, trails = false, onProgre
   }
   // 강변처럼 산책로가 한 줄로 뻗은 곳은 왕복이 더 나을 수 있다
   const back = outAndBack(g, target);
-  if (trails && back) found.push(back);
+  if ((trails || calm) && back) found.push(back);
   found.sort((a, b) => rank(a) - rank(b));
   const picks = [];
   for (const [limit, error] of [[0.4, 0.05], [0.7, 0.05], [0.7, 0.1]]) for (const r of found) { // 서로 많이 겹치는 코스는 하나만
@@ -335,10 +364,10 @@ export function recommend(g, km, { seed = 0, count = 3, trails = false, onProgre
     const similar = picks.some(p => {
       let same = 0;
       for (const e of r.seen) if (p.seen.has(e)) same += g.edges[e].len;
-      return same / r.length > limit;
+      return same / Math.min(r.once, p.once) > limit;
     });
     if (!similar) picks.push(r);
   }
   if (picks.length < count && back && !picks.includes(back)) picks.push(back);
-  return picks.map(({ seen, ...r }) => r);
+  return picks.map(({ seen, once, ...r }) => r);
 }

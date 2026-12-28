@@ -60,3 +60,4 @@ form .switch{display:flex;justify-content:space-between;align-items:center;gap:1
 .switch input{appearance:none;flex:none;width:52px;height:32px;margin:0;border-radius:16px;background:#8b827f;cursor:pointer}
 .switch input::before{content:"";display:block;width:26px;height:26px;margin:3px;border-radius:50%;background:#fff}
 .switch input:checked{background:var(--track)}.switch input:checked::before{margin-left:23px}
+em{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:10px;background:var(--ink);color:#fff;font-size:13px;font-style:normal;font-weight:700}

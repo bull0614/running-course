@@ -81,7 +81,7 @@ function find() {
   if (!start || !$('form').reportValidity()) return;
   clearRoutes();
   busy = true; $('go').disabled = true; $('status').hidden = false;
-  worker.postMessage({ id: job, start, km: +$('km').value, seed, trails: $('trails').checked });
+  worker.postMessage({ id: job, start, km: +$('km').value, seed, trails: $('trails').checked, calm: $('calm').checked });
 }
 worker.onmessage = ({ data: m }) => {
   if (m.id !== job) return;
@@ -103,6 +103,9 @@ function show(list) {
   routes = list; chosen = 0; render();
   $('results').scrollIntoView({ block: 'start' });
 }
+const shape = r => r.shape === 'loop' ? '한 바퀴 코스' : r.shape === 'laps' ? `${r.laps}바퀴 코스` : '왕복 코스';
+// 지도에 표시된 횡단보도도, 표시 없이 큰길을 건너는 곳도 없을 때만 붙인다
+const nonstop = r => r.crossings + r.unmarked === 0 && r.busy < 0.05;
 const pct = x => Math.round(x * 100) + '%';
 function time(m) {
   const min = Math.round(m / 1000 * $('pace').value / 60);
@@ -110,8 +113,8 @@ function time(m) {
 }
 function render() {
   $('cards').innerHTML = routes.map((r, i) => `<button type="button" data-i="${i}" aria-pressed="${i === chosen}">
-    <b>${(r.length / 1000).toFixed(1)}km</b>${time(r.length)}, ${r.shape === 'loop' ? '한 바퀴 코스' : '왕복 코스'}
-    <small>${r.trail === undefined ? `보행로 ${pct(r.path)}` : `산책로 ${pct(r.trail)}`}, 큰길 ${pct(r.busy)}, <span class="key">${ZEBRA}</span>횡단보도 ${r.crossings}곳${r.shape === 'loop' && r.repeat >= 0.05 ? `, 겹치는 길 ${pct(r.repeat)}` : ''}</small></button>`).join('');
+    <b>${(r.length / 1000).toFixed(1)}km</b>${time(r.length)}, ${shape(r)}${nonstop(r) ? '<em>멈춤 없음</em>' : ''}
+    <small>${r.trail === undefined ? `보행로 ${pct(r.path)}` : `산책로 ${pct(r.trail)}`}, 큰길 ${pct(r.busy)}, <span class="key">${ZEBRA}</span>횡단보도 ${r.crossings}곳${r.unmarked ? `, 표시 없는 큰길 건너기 ${r.unmarked}곳` : ''}${r.shape === 'loop' && r.repeat >= 0.05 ? `, 겹치는 길 ${pct(r.repeat)}` : ''}</small></button>`).join('');
   $('keep').textContent = saved.some(r => same(r, routes[chosen])) ? '저장했어요' : '코스 저장';
   layer.clearLayers();
   routes.forEach((r, i) => { if (i !== chosen) L.polyline(r.coords, { color: '#6a6260', weight: 4, opacity: .45, interactive: false }).addTo(layer); });
@@ -146,8 +149,10 @@ for (let s = 240; s <= 540; s += 15) $('pace').add(new Option(`${Math.floor(s / 
 $('pace').value = read('pace') || 360;
 if ($('pace').selectedIndex < 0) $('pace').value = 360;
 $('pace').onchange = () => { save('pace', $('pace').value); if (routes.length) render(); };
-$('trails').checked = read('trails') !== 'off';
-$('trails').onchange = () => { save('trails', $('trails').checked ? 'on' : 'off'); clearRoutes(); };
+for (const id of ['trails', 'calm']) {
+  $(id).checked = read(id) !== 'off';
+  $(id).onchange = () => { save(id, $(id).checked ? 'on' : 'off'); clearRoutes(); };
+}
 if (read('km')) $('km').value = read('km');
 sync(); locate();
 
@@ -200,7 +205,7 @@ function sure(b) {
 function renderSaved() {
   $('saved').innerHTML = saved.map(r => {
     const away = me ? dist(me, r.coords[0]) : null;
-    return `<article><button type="button" class="card" data-open="${r.id}"><b>${(r.length / 1000).toFixed(1)}km</b>${r.shape === 'loop' ? '한 바퀴 코스' : '왕복 코스'}
+    return `<article><button type="button" class="card" data-open="${r.id}"><b>${(r.length / 1000).toFixed(1)}km</b>${shape(r)}${nonstop(r) ? '<em>멈춤 없음</em>' : ''}
     <small>${day(r.id)} 저장${away === null ? '' : `, 출발점까지 ${away < 1000 ? Math.round(away) + 'm' : (away / 1000).toFixed(1) + 'km'}`}</small></button><button type="button" class="del" data-del="${r.id}">삭제</button></article>`;
   }).join('') || '<p class="empty">아직 저장한 코스가 없어요. 코스를 추천받은 뒤 <strong>코스 저장</strong>을 누르면 여기에 모여요.</p>';
 }

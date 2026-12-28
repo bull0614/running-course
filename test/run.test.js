@@ -91,6 +91,16 @@ test('횡단보도: 왕복은 갈 때와 올 때 모두, 이탈 중에는 알리
   for (let i = 0; i <= 60; i++) n += away.add(at(100 + i * 2, 50 + i * 2), 10, t += 1000).filter(e => e === 'zebra').length;
   assert.equal(n, 0);
 });
+test('두 바퀴 코스: 진행 거리와 횡단보도 안내가 바퀴마다 맞는다', () => {
+  const lap = [0, 250, 500, 750, 1000, 1500, 2000].map(s => at(...point(s))), run = new Run([...lap, ...lap.slice(1)], 0, { marks: [at(...point(750))] });
+  let t = 0, n = 0, end = 0, r = 5; const rnd = () => (r = r * 16807 % 2147483647) / 2147483647 - .5;
+  for (let s = 0; s <= 4000; s += 3) {
+    const [x, y] = point(s % 2000);
+    for (const e of run.add(at(x + rnd() * 6, y + rnd() * 6), 10, t += 1000)) { if (e === 'zebra') n++; if (e === 'finish') end = s; }
+    assert.ok(Math.abs(run.progress - s) < 40, `${s}m: ${run.progress}`);
+  }
+  assert.equal(n, 2); assert.ok(end > 3900);
+});
 test('표시 형식', () => {
   assert.equal(clock(65000), '1:05'); assert.equal(clock(3725000), '1:02:05');
   assert.equal(pace(1800000, 5000), '6:00'); assert.equal(pace(1000, 10), '-');
