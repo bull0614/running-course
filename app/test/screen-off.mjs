@@ -17,11 +17,15 @@ async function connect() {
       adb('forward', 'tcp:9222', `localabstract:webview_devtools_remote_${pid}`);
       const [page] = await (await fetch('http://localhost:9222/json')).json();
       const ws = new WebSocket(page.webSocketDebuggerUrl);
-      await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+      await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; setTimeout(no, 10000, new Error('연결 시간 초과')); });
       let n = 0; const wait = new Map();
+      // 화면이 바뀌어 연결이 끊기거나 답이 없으면 끝없이 기다리지 않고 오류를 낸다
+      ws.onclose = () => { for (const done of wait.values()) done({ error: '연결이 끊김' }); wait.clear(); };
       ws.onmessage = e => { const m = JSON.parse(e.data); wait.get(m.id)?.(m); wait.delete(m.id); };
       const js = expression => new Promise((ok, no) => {
-        const id = ++n; wait.set(id, m => m.result?.exceptionDetails || m.error ? no(new Error(JSON.stringify(m))) : ok(m.result.result.value));
+        const id = ++n; setTimeout(() => { wait.get(id)?.({ error: '20초 동안 답이 없음' }); wait.delete(id); }, 20000).unref();
+        if (ws.readyState !== 1) return no(new Error('연결이 끊김'));
+        wait.set(id, m => m.result?.exceptionDetails || m.error ? no(new Error(JSON.stringify(m))) : ok(m.result.result.value));
         ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
       });
       if (!await js(`document.readyState === 'complete' && !!document.querySelector('#go')`)) throw new Error('아직 화면이 뜨지 않음');
