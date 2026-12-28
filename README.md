@@ -17,3 +17,12 @@
 출발 좌표는 길 데이터를 받기 위해 Overpass 서버로 전송됩니다.
 
 저장한 코스와 달린 기록은 서버로 보내지 않고 브라우저의 localStorage에만 둡니다.
+
+## 휴대폰 앱 (`app/`)
+
+웹앱을 [Capacitor](https://capacitorjs.com)로 감싼 안드로이드·아이폰 앱입니다. 화면 코드는 웹과 같은 파일을 쓰고, `native.js`가 백그라운드 위치, 음성, 공유를 연결합니다. 화면이 꺼져도 기록합니다.
+
+- 준비: Node 24, JDK 21, Android SDK 37. `cd app && npm ci`
+- 안드로이드: `RUNNING_KEYSTORE`(키 파일 경로)와 `RUNNING_KEYSTORE_PASSWORD`를 설정하고 `npm run apk`. 새 버전은 `app/android/app/build.gradle`의 `versionCode`를 올립니다.
+- 아이폰: Mac에서 `npm run sync ios` 후 `app/ios/App/App.xcodeproj`를 Xcode로 열어 실행합니다.
+- `app/test/screen-off.mjs`: 에뮬레이터에서 화면을 끄고 7분간 움직여 기록이 빠지지 않는지 확인합니다. GitHub Actions에서 자동으로 돕니다.
