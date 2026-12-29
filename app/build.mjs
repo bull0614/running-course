@@ -3,7 +3,7 @@ import fs from 'node:fs';
 const root = new URL('../', import.meta.url), www = new URL('www/', import.meta.url);
 fs.rmSync(www, { recursive: true, force: true });
 fs.mkdirSync(www);
-for (const f of ['app.js', 'run.js', 'native.js', 'router.js', 'worker.js', 'style.css', 'icon-192.png', 'vendor'])
+for (const f of ['app.js', 'run.js', 'native.js', 'router.js', 'worker.js', 'crosswalks.bin', 'style.css', 'icon-192.png', 'vendor'])
   fs.cpSync(new URL(f, root), new URL(f, www), { recursive: true });
 fs.copyFileSync(new URL('node_modules/@capacitor/core/dist/capacitor.js', import.meta.url), new URL('capacitor.js', www));
 const html = fs.readFileSync(new URL('index.html', root), 'utf8'), at = '<script src="vendor/leaflet.js">';

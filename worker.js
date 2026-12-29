@@ -3,6 +3,24 @@ import { buildGraph, overpassQuery, recommend, reroute, searchRadius, dist } fro
 const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 let cache = null; // 같은 곳에서 다시 찾을 때 지도 데이터를 새로 받지 않는다
 
+// 공공 횡단보도 자료(만드는 법: tools/crosswalks.mjs) 가운데 근처 것만 고른다
+let crosswalks = null;
+async function known(center, radius) {
+  try {
+    if (!crosswalks) {
+      const res = await fetch('crosswalks.bin');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      crosswalks = new Int32Array(await res.arrayBuffer());
+    }
+  } catch (e) { console.error(e); return []; } // 못 받으면 지도에 있는 것만 쓰고, 화면에도 그렇게 알린다
+  const dy = radius / 111195, dx = dy / Math.cos(center[0] * Math.PI / 180), out = [];
+  for (let i = 0; i < crosswalks.length; i += 2) {
+    const lat = crosswalks[i] / 1e5, lon = crosswalks[i + 1] / 1e5;
+    if (Math.abs(lat - center[0]) < dy && Math.abs(lon - center[1]) < dx) out.push([lat, lon]);
+  }
+  return out;
+}
+
 async function load(start, km) {
   if (cache && cache.km >= km && cache.km <= km * 1.5 && dist(cache.start, start) < 150) return cache.elements;
   let last;
@@ -32,7 +50,7 @@ async function change({ id, here, home, left, off, tracks, trails, calm }) {
     try { elements = await load(middle, Math.max(3, left / 1000 + 1, apart / 500)); } catch (e) { console.error(e); return postMessage({ id, change: true, error: 'network' }); }
   }
   try {
-    const g = buildGraph(elements, here, [home]);
+    const g = buildGraph(elements, here, [home], await known(here, 2 * searchRadius(Math.max(3, left / 1000 + 1))));
     postMessage({ id, change: true, options: g && g.startGap < 200 ? reroute(g, left, { trails, calm, tracks, off }) : [] });
   } catch (e) { console.error(e); postMessage({ id, change: true, options: [] }); }
 }
@@ -46,7 +64,7 @@ onmessage = async ({ data }) => {
     let elements;
     try { elements = await load(start, km); } catch (e) { console.error(e); return send({ error: 'network' }); }
     send({ step: 'plan', progress: 0 });
-    const g = buildGraph(elements, start);
+    const g = buildGraph(elements, start, [], await known(start, searchRadius(km) + 1000));
     if (!g || g.startGap > 500) return send({ error: 'noroad' });
     const routes = recommend(g, km, { seed, trails, calm, onProgress: progress => send({ step: 'plan', progress }) });
     send(routes.length ? { routes } : { error: 'noroute' });

@@ -106,7 +106,9 @@ function show(list) {
 }
 const shape = r => r.shape === 'loop' ? '한 바퀴 코스' : r.shape === 'laps' ? `${r.laps}바퀴 코스` : '왕복 코스';
 // 지도에 표시된 횡단보도도, 표시 없이 큰길을 건너는 곳도 없을 때만 붙인다
-const nonstop = r => r.crossings + r.unmarked === 0 && r.busy < 0.05;
+const nonstop = r => r.checked && r.crossings + r.unmarked === 0 && r.busy < 0.05;
+// 공공 횡단보도 자료가 없는 지역(또는 예전에 저장한 코스)은 지도에 빠진 횡단보도가 많다
+const zebraText = r => `횡단보도 ${r.crossings}곳${r.checked ? '' : ' 이상'}`;
 const pct = x => Math.round(x * 100) + '%';
 function time(m) {
   const min = Math.round(m / 1000 * $('pace').value / 60);
@@ -115,7 +117,7 @@ function time(m) {
 function render() {
   $('cards').innerHTML = routes.map((r, i) => `<button type="button" data-i="${i}" aria-pressed="${i === chosen}">
     <b>${(r.length / 1000).toFixed(1)}km</b>${time(r.length)}, ${shape(r)}${nonstop(r) ? '<em>멈춤 없음</em>' : ''}
-    <small>${r.trail === undefined ? `보행로 ${pct(r.path)}` : `산책로 ${pct(r.trail)}`}, 큰길 ${pct(r.busy)}, <span class="key">${ZEBRA}</span>횡단보도 ${r.crossings}곳${r.unmarked ? `, 표시 없는 큰길 건너기 ${r.unmarked}곳` : ''}${r.shape === 'loop' && r.repeat >= 0.05 ? `, 겹치는 길 ${pct(r.repeat)}` : ''}</small></button>`).join('');
+    <small>${r.trail === undefined ? `보행로 ${pct(r.path)}` : `산책로 ${pct(r.trail)}`}, 큰길 ${pct(r.busy)}, <span class="key">${ZEBRA}</span>${zebraText(r)}${r.unmarked ? `, 표시 없는 큰길 건너기 ${r.unmarked}곳` : ''}${r.shape === 'loop' && r.repeat >= 0.05 ? `, 겹치는 길 ${pct(r.repeat)}` : ''}</small></button>`).join('');
   $('keep').textContent = saved.some(r => same(r, routes[chosen])) ? '저장했어요' : '코스 저장';
   layer.clearLayers();
   routes.forEach((r, i) => { if (i !== chosen) L.polyline(r.coords, { color: '#6a6260', weight: 4, opacity: .45, interactive: false }).addTo(layer); });

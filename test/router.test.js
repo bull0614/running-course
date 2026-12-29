@@ -128,3 +128,21 @@ test('달리는 중에 코스 바꾸기: 출발점으로 돌아오고, 거리를
   // 출발점에 서 있어도 멈추지 않는다
   assert.ok(reroute(buildGraph(els, home, [home]), 3000).every(r => r.kind !== 'direct'));
 });
+
+test('공공 자료의 횡단보도는 그 차도를 가로지르는 코스에만 센다', () => {
+  // 동서로 난 산책로(0m 줄)와 그것을 가로지르는 골목(x=1000), 골목 옆 나란한 산책로는 없음
+  const els = [], node = (id, x, y) => { const [lat, lon] = at(x, y); els.push({ type: 'node', id, lat, lon }); return id; };
+  const line = Array.from({ length: 41 }, (_, i) => node(i + 1, i * 100, 0));
+  els.push({ type: 'way', id: 1, nodes: line, tags: { highway: 'residential' } });
+  els.push({ type: 'way', id: 2, nodes: [node(100, 1000, -300), 11, node(101, 1000, 300)], tags: { highway: 'residential' } });
+  const count = (known, km = 5) => { const [r] = recommend(buildGraph(els, S, [], known), km); assert.ok(r.marks.every(m => r.coords.some(c => dist(c, m) < 1))); return r.crossings; };
+  assert.equal(count([]), 0);
+  assert.equal(count([at(1001, 8)]), 2, '골목 입구의 횡단보도: 갈 때와 올 때 건넌다');
+  assert.equal(count([at(1001, 8), at(999, -8)]), 2, '같은 교차로의 양쪽은 한 번으로 센다');
+  assert.equal(count([at(500, 1)]), 0, '지금 달리는 길을 가로지르는 횡단보도는 건너지 않는다');
+  assert.equal(count([at(1001, 40)]), 0, '멀리 떨어진 횡단보도');
+  assert.equal(recommend(buildGraph(els, S, [], [at(1001, 8)]), 5)[0].checked, true); assert.equal(recommend(buildGraph(els, S), 5)[0].checked, false);
+  // 다리나 굴다리로 지나가면 건너지 않는다
+  els.find(e => e.id === 1 && e.type === 'way').tags.bridge = 'yes';
+  assert.equal(count([at(1001, 8)]), 0);
+});

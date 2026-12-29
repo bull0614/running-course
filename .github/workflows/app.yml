@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['*.js', '*.css', 'index.html', 'app/**', '.github/workflows/app.yml']
+    paths: ['*.js', '*.css', '*.bin', 'index.html', 'app/**', '.github/workflows/app.yml']
 permissions:
   contents: read
 jobs:

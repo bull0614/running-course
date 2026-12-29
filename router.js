@@ -79,21 +79,74 @@ export function overpassQuery([lat, lon], km) {
 }
 export const searchRadius = km => km * 300 + 300;
 
+// 공공 자료의 횡단보도를 길 위에 표시한다. 지도(OSM)에는 실제 횡단보도의 절반 이상이 빠져 있다.
+// 자료에는 점 위치만 있으므로, 가장 가까운 차도를 가로지르는 방향의 길에만 표시한다.
+// 차도를 따라 옆으로 지나가는 길은 그 횡단보도를 건너지 않는다.
+function addCrosswalks(ways, pos, crossings, known) {
+  if (!known.length) return;
+  const M = 111195, CELL = 30, k = Math.cos(known[0][0] * RAD), xy = p => [p[1] * k * M, p[0] * M], grid = new Map();
+  const key = (i, j) => i * 1e7 + j, at = new Map();
+  const place = id => { let p = at.get(id); if (!p) at.set(id, p = xy(pos.get(id))); return p; };
+  const wanted = new Set(), spots = known.map(xy);
+  for (const [x, y] of spots) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) wanted.add(key(Math.floor(x / CELL) + i, Math.floor(y / CELL) + j));
+  for (const w of ways) if (w.flat) for (let i = 1; i < w.nodes.length; i++) {
+    const a = place(w.nodes[i - 1]), b = place(w.nodes[i]), len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (!len) continue;
+    const seg = { w, i, a, b, len }, n = Math.ceil(len / 15), cells = new Set();
+    for (let s = 0; s <= n; s++) cells.add(key(Math.floor((a[0] + (b[0] - a[0]) * s / n) / CELL), Math.floor((a[1] + (b[1] - a[1]) * s / n) / CELL)));
+    for (const c of cells) if (wanted.has(c)) { if (!grid.has(c)) grid.set(c, []); grid.get(c).push(seg); }
+  }
+  const added = new Map(); // 길 → 새로 넣을 점들
+  let id = -1;
+  for (const [x, y] of spots) {
+    const near = new Set();
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const s of grid.get(key(Math.floor(x / CELL) + i, Math.floor(y / CELL) + j)) || []) near.add(s);
+    const found = [...near].map(s => {
+      const t = Math.max(0, Math.min(1, ((x - s.a[0]) * (s.b[0] - s.a[0]) + (y - s.a[1]) * (s.b[1] - s.a[1])) / s.len ** 2));
+      const p = [s.a[0] + (s.b[0] - s.a[0]) * t, s.a[1] + (s.b[1] - s.a[1]) * t];
+      return { s, t, p, d: Math.hypot(p[0] - x, p[1] - y) };
+    }).sort((a, b) => a.d - b.d);
+    const road = found.find(f => f.s.w.road && f.d < 15);
+    if (!road) continue;
+    const done = [];
+    for (const f of found) {
+      const { w, a, b, len, i } = f.s, limit = !w.road ? 12 : w.c.kind === 'busy' ? 22 : 14;
+      if (f.d > limit) continue;
+      const cos = Math.abs((b[0] - a[0]) * (road.s.b[0] - road.s.a[0]) + (b[1] - a[1]) * (road.s.b[1] - road.s.a[1])) / len / road.s.len;
+      if (cos > 0.7 || done.some(q => Math.hypot(q[0] - f.p[0], q[1] - f.p[1]) < 6)) continue;
+      done.push(f.p);
+      const close = c => { const q = place(c); return Math.hypot(q[0] - f.p[0], q[1] - f.p[1]) < 15; };
+      if (w.nodes.some(c => crossings.has(c) && close(c))) continue; // 지도에도 이미 있다
+      // 교차점 자체에 표시하면 꺾거나 옆으로 지나는 코스까지 세므로 2m 비켜 둔다
+      const t = len > 5 ? Math.max(2 / len, Math.min(1 - 2 / len, f.t)) : 0.5;
+      const from = pos.get(w.nodes[i - 1]), to = pos.get(w.nodes[i]);
+      if (!added.has(w)) added.set(w, []);
+      added.get(w).push({ i, t, p: [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t] });
+    }
+  }
+  for (const [w, list] of added) {
+    list.sort((a, b) => b.i - a.i || b.t - a.t);
+    for (const { i, p } of list) { pos.set(id, p); crossings.add(id); w.nodes.splice(i, 0, id--); }
+  }
+}
+
 // OSM 데이터 → 교차로를 꼭짓점으로 하는 그래프
 // also: 출발점 말고도 꼭 지나갈 수 있어야 하는 지점들 (예: 돌아갈 곳)
-export function buildGraph(elements, start, also = []) {
+// known: 공공 자료의 횡단보도 좌표들 [[위도, 경도], ...]. 없으면 지도에 표시된 것만 쓴다
+export function buildGraph(elements, start, also = [], known = []) {
   const pos = new Map(), ways = [], crossings = new Set();
   for (const e of elements) {
     if (e.type === 'node') {
       if (e.lat === undefined) crossings.add(e.id); else pos.set(e.id, [e.lat, e.lon]);
     } else if (e.type === 'way') {
       const c = classify(e.tags);
-      if (c) ways.push({ c, nodes: e.nodes, zebra: e.tags.footway === 'crossing', road: CAR.test(e.tags.highway), steps: e.tags.highway === 'steps' });
+      if (c) ways.push({ c, nodes: e.nodes, zebra: [e.tags.footway, e.tags.cycleway, e.tags.path].includes('crossing'), flat: !e.tags.bridge && !e.tags.tunnel && !+(e.tags.layer || 0), road: CAR.test(e.tags.highway), steps: e.tags.highway === 'steps' });
     }
   }
+  for (const w of ways) w.nodes = w.nodes.filter(id => pos.has(id));
+  addCrosswalks(ways, pos, crossings, known);
   const uses = new Map();
   for (const w of ways) {
-    w.nodes = w.nodes.filter(id => pos.has(id));
     // 횡단보도가 점 없이 선으로만 그려진 곳은 가운데 점을 횡단보도로 본다
     if (w.zebra && w.nodes.length && !w.nodes.some(id => crossings.has(id))) crossings.add(w.nodes[w.nodes.length >> 1]);
     w.nodes.forEach((id, i) => uses.set(id, (uses.get(id) || 0) + (i === 0 || i === w.nodes.length - 1 ? 2 : 1)));
@@ -155,7 +208,7 @@ export function buildGraph(elements, start, also = []) {
       geo = [id]; len = 0;
     }
   }
-  return { points, adj, edges, pos, crossings, big, start: vertex(startId), startGap, also: alsoIds.map(vertex) };
+  return { points, adj, edges, pos, crossings, big, checked: known.length > 0, start: vertex(startId), startGap, also: alsoIds.map(vertex) };
 }
 
 class Heap {
@@ -287,7 +340,7 @@ function describe(g, path, shape) {
     if (seen.has(e)) repeat += E.len; else seen.add(e);
   }
   const marks = findCrossings(g, ids);
-  return { shape, length, coords: ids.map(id => g.pos.get(id)), crossings: marks.length, marks, forks: findForks(g, path), unmarked: countUnmarked(g, ids, roads, marks),
+  return { shape, length, coords: ids.map(id => g.pos.get(id)), checked: g.checked, crossings: marks.length, marks, forks: findForks(g, path), unmarked: countUnmarked(g, ids, roads, marks),
     repeat: repeat / length, trail: trail / length, path: kinds.path / length, quiet: kinds.quiet / length, busy: kinds.busy / length, seen, once: length - repeat };
 }
 const score = (r, target, trails, calm) => 5 * Math.abs(r.length - target) / target + r.repeat + (calm ? 2 : 0.6) * r.busy
