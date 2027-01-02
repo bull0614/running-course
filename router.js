@@ -82,8 +82,13 @@ export const searchRadius = km => km * 300 + 300;
 // 공공 자료의 횡단보도를 길 위에 표시한다. 지도(OSM)에는 실제 횡단보도의 절반 이상이 빠져 있다.
 // 자료에는 점 위치만 있으므로, 가장 가까운 차도를 가로지르는 방향의 길에만 표시한다.
 // 차도를 따라 옆으로 지나가는 길은 그 횡단보도를 건너지 않는다.
-function addCrosswalks(ways, pos, crossings, known) {
-  if (!known.length) return;
+// 지자체마다 자료의 질이 크게 달라, 출발점 근처에서 믿을 만한지 확인하고
+// 빠진 곳이 적다고 볼 수 있으면 true를 돌려준다.
+function addCrosswalks(ways, pos, crossings, known, start) {
+  if (!known.length) return false;
+  const local = known.filter(p => dist(p, start) < 2000), mapped = [...crossings].map(id => pos.get(id)).filter(p => p && dist(p, start) < 2000);
+  const both = mapped.filter(p => local.some(q => dist(p, q) < 30)).length;
+  let onRoad = 0;
   const M = 111195, CELL = 30, k = Math.cos(known[0][0] * RAD), xy = p => [p[1] * k * M, p[0] * M], grid = new Map();
   const key = (i, j) => i * 1e7 + j, at = new Map();
   const place = id => { let p = at.get(id); if (!p) at.set(id, p = xy(pos.get(id))); return p; };
@@ -98,7 +103,7 @@ function addCrosswalks(ways, pos, crossings, known) {
   }
   const added = new Map(); // 길 → 새로 넣을 점들
   let id = -1;
-  for (const [x, y] of spots) {
+  for (const [n, [x, y]] of spots.entries()) {
     const near = new Set();
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const s of grid.get(key(Math.floor(x / CELL) + i, Math.floor(y / CELL) + j)) || []) near.add(s);
     const found = [...near].map(s => {
@@ -108,6 +113,7 @@ function addCrosswalks(ways, pos, crossings, known) {
     }).sort((a, b) => a.d - b.d);
     const road = found.find(f => f.s.w.road && f.d < 15);
     if (!road) continue;
+    if (dist(known[n], start) < 2000) onRoad++;
     const done = [];
     for (const f of found) {
       const { w, a, b, len, i } = f.s, limit = !w.road ? 12 : w.c.kind === 'busy' ? 22 : 14;
@@ -117,17 +123,22 @@ function addCrosswalks(ways, pos, crossings, known) {
       done.push(f.p);
       const close = c => { const q = place(c); return Math.hypot(q[0] - f.p[0], q[1] - f.p[1]) < 15; };
       if (w.nodes.some(c => crossings.has(c) && close(c))) continue; // 지도에도 이미 있다
+      if (added.get(w)?.some(o => Math.hypot(o.at[0] - f.p[0], o.at[1] - f.p[1]) < 15)) continue; // 자료에 두 번 있다
       // 교차점 자체에 표시하면 꺾거나 옆으로 지나는 코스까지 세므로 2m 비켜 둔다
       const t = len > 5 ? Math.max(2 / len, Math.min(1 - 2 / len, f.t)) : 0.5;
       const from = pos.get(w.nodes[i - 1]), to = pos.get(w.nodes[i]);
       if (!added.has(w)) added.set(w, []);
-      added.get(w).push({ i, t, p: [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t] });
+      added.get(w).push({ i, t, at: f.p, p: [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t] });
     }
   }
+  // 횡단보도인데 도로에서 떨어진 점이 많으면 위치가 부정확한 자료라서 쓰지 않는다
+  if (local.length >= 20 && onRoad < local.length * 0.7) return false;
   for (const [w, list] of added) {
     list.sort((a, b) => b.i - a.i || b.t - a.t);
     for (const { i, p } of list) { pos.set(id, p); crossings.add(id); w.nodes.splice(i, 0, id--); }
   }
+  // 지도에 표시된 횡단보도가 자료에도 대부분 있으면, 거꾸로 자료에 빠진 곳도 적다고 본다
+  return mapped.length >= 10 ? both >= mapped.length * 0.7 : local.length >= 50;
 }
 
 // OSM 데이터 → 교차로를 꼭짓점으로 하는 그래프
@@ -144,7 +155,7 @@ export function buildGraph(elements, start, also = [], known = []) {
     }
   }
   for (const w of ways) w.nodes = w.nodes.filter(id => pos.has(id));
-  addCrosswalks(ways, pos, crossings, known);
+  const checked = addCrosswalks(ways, pos, crossings, known, start);
   const uses = new Map();
   for (const w of ways) {
     // 횡단보도가 점 없이 선으로만 그려진 곳은 가운데 점을 횡단보도로 본다
@@ -208,7 +219,7 @@ export function buildGraph(elements, start, also = [], known = []) {
       geo = [id]; len = 0;
     }
   }
-  return { points, adj, edges, pos, crossings, big, checked: known.length > 0, start: vertex(startId), startGap, also: alsoIds.map(vertex) };
+  return { points, adj, edges, pos, crossings, big, checked, start: vertex(startId), startGap, also: alsoIds.map(vertex) };
 }
 
 class Heap {

@@ -141,7 +141,12 @@ test('공공 자료의 횡단보도는 그 차도를 가로지르는 코스에�
   assert.equal(count([at(1001, 8), at(999, -8)]), 2, '같은 교차로의 양쪽은 한 번으로 센다');
   assert.equal(count([at(500, 1)]), 0, '지금 달리는 길을 가로지르는 횡단보도는 건너지 않는다');
   assert.equal(count([at(1001, 40)]), 0, '멀리 떨어진 횡단보도');
-  assert.equal(recommend(buildGraph(els, S, [], [at(1001, 8)]), 5)[0].checked, true); assert.equal(recommend(buildGraph(els, S), 5)[0].checked, false);
+ 
+  // 자료가 충분하고 위치가 정확할 때만 '확인됨'으로 본다
+  const many = (n, gap) => Array.from({ length: n }, (_, i) => at(i * 30, gap)), checked = known => recommend(buildGraph(els, S, [], known), 5)[0].checked;
+  assert.equal(checked([]), false); assert.equal(checked([at(1001, 8)]), false, '몇 곳만 등록한 지역');
+  assert.equal(checked(many(60, 1)), true); assert.equal(checked(many(60, 25)), false, '위치가 도로에서 벗어난 자료');
+  assert.equal(count([at(1001, 8), ...many(60, 25)]), 0, '위치가 부정확한 자료는 쓰지 않는다');
   // 다리나 굴다리로 지나가면 건너지 않는다
   els.find(e => e.id === 1 && e.type === 'way').tags.bridge = 'yes';
   assert.equal(count([at(1001, 8)]), 0);
